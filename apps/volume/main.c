@@ -48,8 +48,8 @@ extern void gf_draw_rect(void *, int, int, int, int);
 
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
-#define BW 96
-#define BH 56
+#define BW 272
+#define BH 32
 #define FMT 0x1420 /* BGRA8888 */
 #define BG 0x0b0f17u
 
@@ -73,6 +73,7 @@ static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned
 #define V_BLOCK 0x480u /* the object sits this far into its block */
 #define V_MAIN 0x464u /* volume, in the block */
 #define V_COPY 0x1e40u /* the same volume again */
+#define V_TOP 62 /* highest volume, found on the bench */
 #define DCMD_NAME 0x40100803
 #define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
 #define MAXMAP 1200
@@ -183,39 +184,16 @@ static void box(int x, int y, int w, int h)
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
 }
 
-#define DW 18 /* digit width */
-#define DH 32 /* digit height */
-#define T 4 /* line thickness */
-
-static void digit(int d, int x, int y) /* seven segments, like a clock; 10 = dash */
-{
-    static const unsigned char seg[11] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f, 0x40};
-    int m = seg[d], h = DH / 2;
-    if (m & 0x01) box(x, y, DW, T);
-    if (m & 0x02) box(x + DW - T, y, T, h);
-    if (m & 0x04) box(x + DW - T, y + h, T, DH - h);
-    if (m & 0x08) box(x, y + DH - T, DW, T);
-    if (m & 0x10) box(x, y + h, T, DH - h);
-    if (m & 0x20) box(x, y, T, h);
-    if (m & 0x40) box(x, y + h - T / 2, DW, T);
-}
-
 static void paint(int v) /* draws on the hidden picture and then shows it */
 {
-    int b = surf[1] ? !front : 0, y = (BH - DH) / 2, x;
+    int b = surf[1] ? !front : 0, i;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     color(0x2a3342); box(0, 0, BW, BH);
     color(BG); box(1, 1, BW - 2, BH - 2);
     color(0x1c69d4); box(0, 0, 3, BH);
-    if (v < 0) {
-        color(0x5a6475);
-        digit(10, BW / 2 - DW - 3, y);
-        digit(10, BW / 2 + 3, y);
-    } else {
-        int n = v >= 100 ? 3 : v >= 10 ? 2 : 1;
-        color(0xffffff);
-        x = BW / 2 + 2 + (n * (DW + 6) - 6) / 2 - DW;
-        do { digit(v % 10, x, y); x -= DW + 6; v /= 10; } while (v);
+    for (i = 0; i < V_TOP; ++i) { /* one segment per step */
+        color(v < 0 ? 0x161b25 : i < v ? 0xffffff : 0x2a3342);
+        box(13 + i * 4, 10, 3, BH - 20);
     }
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
