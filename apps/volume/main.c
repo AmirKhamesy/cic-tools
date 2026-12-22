@@ -48,8 +48,8 @@ extern void gf_draw_rect(void *, int, int, int, int);
 
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
-#define BW 96
-#define BH 56
+#define BW 272
+#define BH 32
 #define FMT 0x1420 /* BGRA8888 */
 #define BG 0x0b0f17u
 
@@ -64,15 +64,13 @@ static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned
 /* ---------- reading the volume ---------- */
 
 #define V_HEADER 0x8040000u
-#define V_CODE 0x1f12938u /* code size in the header, at +0x84 */
-#define V_TEXT_AT 0x99355e4u
-#define V_TEXT "AM::handleMostEvent_GET VolumeActual"
-#define V_CLASS 0x99372f8u /* first word of the audio object */
-#define V_RANGE 0x9fccc88u /* at +0x140 in the audio object */
-#define V_SIZE 0x14cu
-#define V_BLOCK 0x480u /* the object sits this far into its block */
-#define V_MAIN 0x464u /* volume, in the block */
-#define V_COPY 0x1e40u /* the same volume again */
+#define V_CODE 0x466444u /* code size in the header, at +0x84 */
+#define V_DATA 0x84a7444u /* where the data starts, in the header at +0x9c */
+#define V_CLASS 0x83f346cu /* first word of the saved setting that holds the volume */
+#define V_ID 0x10017u /* at +0x08 */
+#define V_TAG 0x73726550u /* "Pers" at +0x3c */
+#define V_VOL 0x54u /* volume, 2 bytes */
+#define V_TOP 62 /* highest volume, found on the bench */
 #define DCMD_NAME 0x40100803
 #define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
 #define MAXMAP 1200
@@ -98,11 +96,10 @@ static int ends_with(const char *s, const char *e)
     return 1;
 }
 
-static int known_program(const char *proc) /* 1 = BMW's audio program, the version we know */
+static int known_program(const char *proc) /* 1 = BMW's main program, the version we know */
 {
-    static const char want[] = V_TEXT;
     static unsigned char nm[520] __attribute__((aligned(8)));
-    char path[64], got[sizeof want];
+    char path[64];
     const char *name;
     int i, rc;
     for (i = 0; proc[i]; ++i) if (i > 40) return 0;
@@ -111,38 +108,33 @@ static int known_program(const char *proc) /* 1 = BMW's audio program, the versi
     memset(nm, 0, sizeof nm);
     rc = devctl(as, DCMD_NAME, nm, 513, 0);
     name = rc == 0 && nm[8] ? (const char *)nm + 8 : "?";
-    if (name[0] != '?' && !ends_with(name, "Second")) { LOG("%s: %s\n", proc, name); close(as); as = -1; return 0; }
+    if (name[0] != '?' && !ends_with(name, "Root")) { LOG("%s: %s\n", proc, name); close(as); as = -1; return 0; }
     /* header first: in other programs nothing else is read */
-    memset(chunk, 0, 136);
-    rc = peek(V_HEADER, chunk, 136);
-    LOG("%s: %s read %d header %08x code size %08x\n", proc, name, rc, le32(chunk), le32(chunk + 0x84));
-    if (rc == 0 && le32(chunk) == 0x464c457fu && le32(chunk + 0x84) == V_CODE && peek(V_TEXT_AT, got, sizeof got) == 0) {
-        for (i = 0; i < (int)sizeof want - 1 && got[i] == want[i]; ++i) ; /* the text goes on after this */
-        if (i == (int)sizeof want - 1) return 1;
-        LOG("text at 0x%x is not ours\n", V_TEXT_AT);
-    }
+    memset(chunk, 0, 0xa0);
+    rc = peek(V_HEADER, chunk, 0xa0);
+    LOG("%s: %s read %d header %08x code size %08x data %08x\n", proc, name, rc, le32(chunk), le32(chunk + 0x84), le32(chunk + 0x9c));
+    if (rc == 0 && le32(chunk) == 0x464c457fu && le32(chunk + 0x84) == V_CODE && le32(chunk + 0x9c) == V_DATA) return 1;
     close(as); as = -1;
     return 0;
 }
 
-static int volume_at(unsigned obj) /* -1 = not the audio object (any more) */
+static int volume_at(unsigned obj) /* -1 = not the volume setting (any more) */
 {
-    static int differ;
-    unsigned char b[V_SIZE] __attribute__((aligned(8))), a, c;
-    if (peek(obj, b, V_SIZE) != 0 || le32(b) != V_CLASS || le32(b + 0x140) != V_RANGE) return -1;
-    if (peek(obj - V_BLOCK + V_MAIN, &a, 1) != 0 || peek(obj - V_BLOCK + V_COPY, &c, 1) != 0) return -1;
-    if (a != c && ++differ <= 20) LOG("the two volume copies differ: %d and %d\n", a, c);
-    return a;
+    unsigned char b[V_VOL + 2] __attribute__((aligned(8)));
+    int v;
+    if (peek(obj, b, sizeof b) != 0 || le32(b) != V_CLASS || le32(b + 8) != V_ID || le32(b + 0x3c) != V_TAG) return -1;
+    v = b[V_VOL] | b[V_VOL + 1] << 8;
+    return v > V_TOP ? -1 : v;
 }
 
-static unsigned find_volume(void) /* searches the audio program's own memory, never devices */
+static unsigned find_volume(void) /* searches the main program's own memory, never devices */
 {
-    int n = 0, i, rc, areas = 0, hits = 0, bad = 0;
+    int n = 0, i, rc, areas = 0, bad = 0;
     unsigned found = 0, total = 0;
     rc = devctl(as, DCMD_MAPINFO, maps, sizeof maps, &n);
     if (rc != 0 || n <= 0) { LOG("memory list rc=%d n=%d\n", rc, n); return 0; }
     if (n > MAXMAP) n = MAXMAP;
-    for (i = 0; i < n && !stopping; ++i) {
+    for (i = 0; i < n && !stopping && !found; ++i) {
         const unsigned char *m = maps + i * 48;
         unsigned at = le32(m), size = le32(m + 8), flags = le32(m + 16), o;
         if (le32(m + 4) || le32(m + 12) || size > 0x8000000u || (at & 3)) continue;
@@ -150,19 +142,19 @@ static unsigned find_volume(void) /* searches the audio program's own memory, ne
         if ((flags & 3) != 2 || (flags & 0x10000) || (flags & 0x300) != 0x300 || (flags & 0x1000)) continue;
         if (total + size > 0x6000000u) continue;
         ++areas; total += size;
-        for (o = 0; o < size && !stopping; o += 32768) {
+        for (o = 0; o < size && !stopping && !found; o += 32768) {
             unsigned want = size - o > 32768 ? 32768 : size - o, k;
             if (peek(at + o, chunk, want) != 0) { if (++bad > 2000) break; continue; }
             for (k = 0; k + 4 <= want; k += 4) {
                 if (*(const unsigned *)(const void *)(chunk + k) != V_CLASS || volume_at(at + o + k) < 0) continue;
-                ++hits;
-                LOG("audio object at 0x%x\n", at + o + k);
-                if (!found) found = at + o + k;
+                found = at + o + k;
+                LOG("volume setting at 0x%x: %d\n", found, volume_at(found));
+                break;
             }
             usleep(2000); /* go easy on the CIC */
         }
     }
-    LOG("searched %d areas, %u KB, unreadable %d, found %d\n", areas, total >> 10, bad, hits);
+    LOG("searched %d areas, %u KB, unreadable %d\n", areas, total >> 10, bad);
     return found;
 }
 
@@ -183,39 +175,16 @@ static void box(int x, int y, int w, int h)
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
 }
 
-#define DW 18 /* digit width */
-#define DH 32 /* digit height */
-#define T 4 /* line thickness */
-
-static void digit(int d, int x, int y) /* seven segments, like a clock; 10 = dash */
-{
-    static const unsigned char seg[11] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f, 0x40};
-    int m = seg[d], h = DH / 2;
-    if (m & 0x01) box(x, y, DW, T);
-    if (m & 0x02) box(x + DW - T, y, T, h);
-    if (m & 0x04) box(x + DW - T, y + h, T, DH - h);
-    if (m & 0x08) box(x, y + DH - T, DW, T);
-    if (m & 0x10) box(x, y + h, T, DH - h);
-    if (m & 0x20) box(x, y, T, h);
-    if (m & 0x40) box(x, y + h - T / 2, DW, T);
-}
-
 static void paint(int v) /* draws on the hidden picture and then shows it */
 {
-    int b = surf[1] ? !front : 0, y = (BH - DH) / 2, x;
+    int b = surf[1] ? !front : 0, i;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     color(0x2a3342); box(0, 0, BW, BH);
     color(BG); box(1, 1, BW - 2, BH - 2);
     color(0x1c69d4); box(0, 0, 3, BH);
-    if (v < 0) {
-        color(0x5a6475);
-        digit(10, BW / 2 - DW - 3, y);
-        digit(10, BW / 2 + 3, y);
-    } else {
-        int n = v >= 100 ? 3 : v >= 10 ? 2 : 1;
-        color(0xffffff);
-        x = BW / 2 + 2 + (n * (DW + 6) - 6) / 2 - DW;
-        do { digit(v % 10, x, y); x -= DW + 6; v /= 10; } while (v);
+    for (i = 0; i < V_TOP; ++i) { /* one segment per step */
+        color(v < 0 ? 0x161b25 : i < v ? 0xffffff : 0x2a3342);
+        box(13 + i * 4, 10, 3, BH - 20);
     }
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
@@ -447,8 +416,8 @@ int main(int argc, char **argv)
     if (W < 800 || H < 400 || W > 2048 || H > 1024) { LOG("unexpected screen size\n"); goto end; }
     if (off) { clean_up(disp, ownfile); goto end; }
 
-    for (i = 3; i < argc && as < 0; ++i) if (known_program(argv[i])) LOG("audio program %s\n", argv[i]);
-    if (as < 0) LOG("audio program not found or another version (%d checked)\n", argc - 3);
+    for (i = 3; i < argc && as < 0; ++i) if (known_program(argv[i])) LOG("main program %s\n", argv[i]);
+    if (as < 0) LOG("main program not found or another version (%d checked)\n", argc - 3);
 
     for (nl = 0; nl < MAXL && gf_layer_attach(&L[nl].peek, disp, (unsigned)nl, 1) == 0; ++nl) ;
     LOG("layers %d\n", nl);
@@ -469,7 +438,7 @@ int main(int argc, char **argv)
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the audio object is gone, looking again\n", t); vobj = 0; }
+        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = 0; }
         if (value != shown) {
             LOG("%5ld s volume %d\n", t, value);
             shown = value;

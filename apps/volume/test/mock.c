@@ -5,9 +5,9 @@
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
-#define OBJ 0xb012340u
+#define OBJ 0xb1a0000u
 static int vf = -1, dev_reads, shots; static void *shown_s;
-static void setvol(int v) { unsigned char b = v; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, &b, 1, OBJ - 0x480 + 0x464); if (!getenv("SPLIT")) pwrite(vf, &b, 1, OBJ - 0x480 + 0x1e40); }
+static void setvol(int v) { unsigned char b = v; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, &b, 1, OBJ + 0x54); }
 
 struct drv { int on, src[4], dst[4], foreign; } D[8];
 struct lay { int n, passive, on, dirty, src[4], dst[4]; };
@@ -36,7 +36,7 @@ void gf_layer_set_src_viewport(void *l, int a, int b, int c, int d) { int v[4] =
 void gf_layer_set_dst_viewport(void *l, int a, int b, int c, int d) { int v[4] = {a, b, c, d}; memcpy(((struct lay *)l)->dst, v, 16); ((struct lay *)l)->dirty = 1; }
 void gf_layer_set_blending(void *l, const void *a) { if (((const unsigned char *)a)[16] != 0xff) ++bad; }
 struct surf { unsigned char *p; int w, h; };
-int gf_layer_update(void *l, unsigned f) { struct lay *x = l; ++updates; if (x->on && shown_s) { struct surf *q = shown_s; unsigned w = x->src[2] + 1; if (w > (unsigned)q->w || (int)w != x->dst[2] - x->dst[0] + 1 || x->dst[2] > 1279 || x->dst[0] < 0) ++bad; if (getenv("SHOTS")) { char t[200]; sprintf(t, "%s/s%03d.ppm", getenv("SHOTS"), shots++); FILE *o = fopen(t, "w"); fprintf(o, "P6 %d %d 255\n", 460, q->h + 8); for (int j = 0; j < q->h + 8; ++j) for (int i = 0; i < 460; ++i) { int k = i - (455 - (int)w); unsigned v = 0x30343c; if (j >= 4 && j < q->h + 4 && k >= 0 && k < (int)w) memcpy(&v, q->p + 4 * ((j - 4) * q->w + k), 4); fputc(v >> 16, o); fputc(v >> 8, o); fputc(v, o); } fclose(o); } } if (D[x->n].foreign) { ++bad; fprintf(stderr, "MOCK: touched foreign layer %d\n", x->n); } D[x->n].on = x->on; if (x->dirty) { memcpy(D[x->n].src, x->src, 16); memcpy(D[x->n].dst, x->dst, 16); } return 0; }
+int gf_layer_update(void *l, unsigned f) { struct lay *x = l; ++updates; if (x->on && shown_s) { struct surf *q = shown_s; unsigned w = x->src[2] + 1; if (w > (unsigned)q->w || (int)w != x->dst[2] - x->dst[0] + 1 || x->dst[2] > 1279 || x->dst[0] < 0) ++bad; if (getenv("SHOTS")) { char t[200]; sprintf(t, "%s/s%03d.ppm", getenv("SHOTS"), shots++); FILE *o = fopen(t, "w"); fprintf(o, "P6 %d %d 255\n", 300, q->h + 8); for (int j = 0; j < q->h + 8; ++j) for (int i = 0; i < 300; ++i) { int k = i - (295 - (int)w); unsigned v = 0x30343c; if (j >= 4 && j < q->h + 4 && k >= 0 && k < (int)w) memcpy(&v, q->p + 4 * ((j - 4) * q->w + k), 4); fputc(v >> 16, o); fputc(v >> 8, o); fputc(v, o); } fclose(o); } } if (D[x->n].foreign) { ++bad; fprintf(stderr, "MOCK: touched foreign layer %d\n", x->n); } D[x->n].on = x->on; if (x->dirty) { memcpy(D[x->n].src, x->src, 16); memcpy(D[x->n].dst, x->dst, 16); } return 0; }
 int gf_surface_create_layer(void **s, void **l, int n, int i, int w, int h, unsigned f, void *p, unsigned fl) { struct lay *x = *l; if (x->n == 0) return 5; struct surf *q = calloc(1, sizeof *q); q->w = w; q->h = h; q->p = calloc(w * h, 4); *s = q; ++live_surf; return 0; }
 void gf_surface_get_info(void *s, void *i) { struct surf *q = s; unsigned char *b = i; bytes(b + 4, q->w); bytes(b + 8, q->h); bytes(b + 12, 0x1420); bytes(b + 16, q->w * 4); memcpy(b + 20, &q->p, sizeof q->p); }
 void gf_surface_free(void *s) { struct surf *q = s; if (getenv("DUMP") && q->p) { FILE *f = fopen(getenv("DUMP"), "w"); fprintf(f, "P3 %d %d 255\n", q->w, q->h); for (int i = 0; i < q->w * q->h; ++i) { unsigned v; memcpy(&v, q->p + 4 * i, 4); fprintf(f, "%d %d %d\n", v >> 16 & 255, v >> 8 & 255, v & 255); } fclose(f); } free(q->p); free(q); --live_surf; }
@@ -51,7 +51,7 @@ void gf_draw_rect(void *c, int a, int b, int x, int y) { struct ctx *q = c; if (
 int open64(const char *p, int f, ...) { return open(p, f); }
 long long lseek64(int fd, long long o, int w) { if (o >= 0x50000000) ++dev_reads; return lseek(fd, o, w); }
 int *__get_errno_ptr(void) { static int e; return &e; }
-int devctl(int fd, int c, void *p, unsigned n, int *got) { if (c == 0x40100803) { strcpy((char *)p + 8, getenv("PNAME") ? getenv("PNAME") : "usr/HBproject/CicHighEceUsaSecond"); return 0; }
+int devctl(int fd, int c, void *p, unsigned n, int *got) { if (c == 0x40100803) { strcpy((char *)p + 8, getenv("PNAME") ? getenv("PNAME") : "usr/HBproject/CicHighEceUsaRoot"); return 0; }
     static const unsigned A[][3] = {{0x8040000, 0x2000000, 0x502}, {0x9f53000, 0x1e0000, 0x80302}, {0xb000000, 0x300000, 0x80382}, {0x7f00000, 0x80000, 0x81382}, {0x50000000, 0x100000, 0x10301}, {0x51000000, 0x100000, 0x90302}};
     unsigned char *b = p; if (c != 0x40300802) ++bad; memset(p, 0, 6 * 48);
     for (int i = 0; i < 6; ++i) { memcpy(b + 48 * i, &A[i][0], 4); memcpy(b + 48 * i + 8, &A[i][1], 4); memcpy(b + 48 * i + 16, &A[i][2], 4); }
