@@ -4,9 +4,10 @@ import struct, sys, zlib
 
 def read_ppm(path):
     data = open(path, 'rb').read()
-    magic, w, h, top, pixels = data.split(maxsplit=4)
+    magic, w, h, top = data.split(maxsplit=4)[:4]
     assert magic == b'P6' and top == b'255'
-    return int(w), int(h), pixels
+    w, h = int(w), int(h)
+    return w, h, data[len(data) - w * h * 3:]
 
 def write_png(path, w, h, pixels, scale):
     rows = []

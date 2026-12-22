@@ -173,30 +173,39 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 
 /* ---------- drawing ---------- */
 
-#define PAD 16 /* panel edge to the icon and the bar */
+#define PAD 14 /* panel edge to the icon and the track */
 #define ICON_W 26
 #define ICON_H 22
 #define ICON_X PAD
 #define ICON_Y ((BH - ICON_H) / 2)
-#define BAR_W 236
-#define BAR_H 10
-#define BAR_X (ICON_X + ICON_W + 14)
-#define BAR_Y ((BH - BAR_H) / 2)
-#define BW (BAR_X + BAR_W + PAD)
-#define BH 40
+#define WELL_W 246 /* sunken track */
+#define WELL_H 14
+#define WELL_X (ICON_X + ICON_W + 12)
+#define WELL_Y ((BH - WELL_H) / 2)
+#define INSET 2 /* well edge to the fill */
+#define FILL_W (WELL_W - 2 * INSET)
+#define FILL_H (WELL_H - 2 * INSET)
+#define FILL_X (WELL_X + INSET)
+#define FILL_Y (WELL_Y + INSET)
+#define BW (WELL_X + WELL_W + PAD)
+#define BH 44
 
-#define PANEL_TOP 0x1f2631u
-#define PANEL_BOTTOM 0x0a0d12u
+#define PANEL_TOP 0x505256u /* CIC menu row: silver grey down to charcoal */
+#define PANEL_BOTTOM 0x26282bu
 #define PANEL_ALPHA 0xffu /* see-through panel: only once the layer blends by the picture's alpha */
-#define SHEEN 0x343d4au /* top edge catching the light */
-#define TRACK 0x2c3440u
-#define TRACK_UNKNOWN 0x1c222bu
-#define FILL_TOP 0xdce9f8u /* CIC light steel blue */
-#define FILL_BOTTOM 0x8eaed6u
-#define MUTED_TOP 0x6b7480u
-#define MUTED_BOTTOM 0x4d5560u
-#define INK 0xe8edf2u
-#define INK_MUTED 0x8c95a1u
+#define FRAME 0x0d0e10u
+#define BEVEL 0x8c8e93u /* light inner edge along the top */
+#define TRACK 0x141518u
+#define TRACK_UNKNOWN 0x202125u
+#define LIP 0x6c6e73u /* light edge under the well, so it looks sunken */
+#define FILL_EDGE 0xffc985u /* CIC amber, lighter on the top edge like its selection outline */
+#define FILL_TOP 0xf39b3fu
+#define FILL_BOTTOM 0xd8731fu
+#define MUTED_EDGE 0xb9bbbfu
+#define MUTED_TOP 0x9d9fa3u
+#define MUTED_BOTTOM 0x7e8084u
+#define INK 0xffffffu
+#define INK_MUTED 0xc6c8ccu
 
 /* shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
 #define SS 4
@@ -215,8 +224,6 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 #define CROSS_X (41 * Q / 2)
 #define CROSS_HALF (9 * Q / 2)
 #define CROSS_THICK (7 * Q / 4) /* stroke across the diagonal */
-#define RADIUS (BAR_H * Q / 2)
-#define UNKNOWN (-1) /* fill end while the volume is not known */
 
 struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
@@ -249,9 +256,10 @@ static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of
 
 static unsigned panel_at(int y) { return mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
 
-static unsigned fill_at(int row) /* colour of the fill on that row of the bar */
+static unsigned fill_at(int row) /* colour of the fill on that row, the top row lighter */
 {
-    return muted ? mix(MUTED_TOP, MUTED_BOTTOM, row, BAR_H - 1) : mix(FILL_TOP, FILL_BOTTOM, row, BAR_H - 1);
+    if (row == 0) return muted ? MUTED_EDGE : FILL_EDGE;
+    return muted ? mix(MUTED_TOP, MUTED_BOTTOM, row - 1, FILL_H - 2) : mix(FILL_TOP, FILL_BOTTOM, row - 1, FILL_H - 2);
 }
 
 static int in_speaker(int x, int y)
@@ -277,18 +285,9 @@ static int in_cross(int x, int y)
     return dx <= CROSS_HALF && dy <= CROSS_HALF && dist(dx, dy) <= CROSS_THICK;
 }
 
-static int in_pill(int x, int y, int len) /* bar with round ends, from 0 to len */
-{
-    int dy = dist(y, RADIUS), dx;
-    if (x < 0 || x > len) return 0;
-    dx = x < RADIUS ? RADIUS - x : x > len - RADIUS ? x - (len - RADIUS) : 0;
-    return dx * dx + dy * dy <= RADIUS * RADIUS;
-}
-
-static unsigned icon_at(int x, int y, int unused) /* speaker, with waves or with a cross */
+static unsigned icon_at(int x, int y) /* speaker, with waves or with a cross */
 {
     int i, j, n = 0;
-    (void)unused;
     for (j = 0; j < SS; ++j)
         for (i = 0; i < SS; ++i) {
             int sx = (x - ICON_X) * Q + 2 * i + 1, sy = (y - ICON_Y) * Q + 2 * j + 1;
@@ -297,33 +296,14 @@ static unsigned icon_at(int x, int y, int unused) /* speaker, with waves or with
     return mix(panel_at(y), muted ? INK_MUTED : INK, n, SAMPLES);
 }
 
-static unsigned bar_at(int x, int y, int end) /* track, and the fill up to end */
-{
-    int i, j, track = 0, fill = 0;
-    for (j = 0; j < SS; ++j)
-        for (i = 0; i < SS; ++i) {
-            int sx = (x - BAR_X) * Q + 2 * i + 1, sy = (y - BAR_Y) * Q + 2 * j + 1;
-            track += in_pill(sx, sy, BAR_W * Q);
-            fill += in_pill(sx, sy, end);
-        }
-    return mix(mix(panel_at(y), end == UNKNOWN ? TRACK_UNKNOWN : TRACK, track, SAMPLES), fill_at(y - BAR_Y), fill, SAMPLES);
-}
-
-static int fill_end(int v) /* where the fill stops, never shorter than a dot */
-{
-    int end = BAR_W * Q * v / V_TOP;
-    if (v <= 0) return v < 0 ? UNKNOWN : 0;
-    return end < 2 * RADIUS ? 2 * RADIUS : end;
-}
-
-static void draw_area(int x0, int y0, int w, int h, unsigned (*shade)(int, int, int), int arg) /* one rectangle per run of one colour */
+static void draw_icon(void) /* one rectangle per run of one colour */
 {
     int x, y;
-    for (y = y0; y < y0 + h; ++y) {
-        int start = x0;
-        unsigned c = shade(x0, y, arg);
-        for (x = x0 + 1; x <= x0 + w; ++x) {
-            unsigned next = x < x0 + w ? shade(x, y, arg) : ~0u;
+    for (y = ICON_Y; y < ICON_Y + ICON_H; ++y) {
+        int start = ICON_X;
+        unsigned c = icon_at(ICON_X, y);
+        for (x = ICON_X + 1; x <= ICON_X + ICON_W; ++x) {
+            unsigned next = x < ICON_X + ICON_W ? icon_at(x, y) : ~0u;
             if (next == c) continue;
             color(c); box(start, y, x - start, 1);
             start = x;
@@ -336,7 +316,20 @@ static void draw_panel(void)
 {
     int y;
     for (y = 0; y < BH; ++y) { panel_color(panel_at(y)); box(0, y, BW, 1); }
-    panel_color(SHEEN); box(0, 0, BW, 1);
+    color(FRAME); box(0, 0, BW, 1); box(0, BH - 1, BW, 1); box(0, 0, 1, BH); box(BW - 1, 0, 1, BH);
+    color(BEVEL); box(1, 1, BW - 2, 1);
+}
+
+static void draw_track(int v) /* the fill ends smoothly between two pixels */
+{
+    unsigned track = v < 0 ? TRACK_UNKNOWN : TRACK;
+    int end = v > 0 ? FILL_W * Q * v / V_TOP : 0, full = end / Q, part = end % Q, y;
+    color(LIP); box(WELL_X, WELL_Y + WELL_H, WELL_W, 1);
+    color(track); box(WELL_X, WELL_Y, WELL_W, WELL_H);
+    for (y = 0; y < FILL_H; ++y) {
+        color(fill_at(y)); box(FILL_X, FILL_Y + y, full, 1);
+        if (part) { color(mix(track, fill_at(y), part, Q)); box(FILL_X + full, FILL_Y + y, 1, 1); }
+    }
 }
 
 static void paint(int v) /* draws on the hidden picture and then shows it */
@@ -344,8 +337,8 @@ static void paint(int v) /* draws on the hidden picture and then shows it */
     int b = surf[1] ? !front : 0;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     draw_panel();
-    draw_area(ICON_X, ICON_Y, ICON_W, ICON_H, icon_at, 0);
-    draw_area(BAR_X, BAR_Y, BAR_W, BAR_H, bar_at, fill_end(v));
+    draw_icon();
+    draw_track(v);
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
 }
