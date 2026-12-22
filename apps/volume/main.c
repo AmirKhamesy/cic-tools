@@ -48,10 +48,7 @@ extern void gf_draw_rect(void *, int, int, int, int);
 
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
-#define BW 272
-#define BH 32
 #define FMT 0x1420 /* BGRA8888 */
-#define BG 0x0b0f17u
 
 static FILE *lg;
 static int loglines;
@@ -176,6 +173,53 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 
 /* ---------- drawing ---------- */
 
+#define PAD 14 /* panel edge to the icon and the track */
+#define ICON_W 26
+#define ICON_H 22
+#define ICON_X PAD
+#define ICON_Y ((BH - ICON_H) / 2)
+#define SEG_W 3
+#define SEG_GAP 1
+#define SEG_PITCH (SEG_W + SEG_GAP)
+#define SEG_H 12
+#define SEG_X (ICON_X + ICON_W + PAD)
+#define SEG_Y ((BH - SEG_H) / 2)
+#define TRACK_W (V_TOP * SEG_PITCH - SEG_GAP)
+#define WELL_PAD 2 /* recessed frame around the segments */
+#define BW (SEG_X + TRACK_W + WELL_PAD + PAD)
+#define BH 40
+
+#define PANEL_TOP 0x283039u
+#define PANEL_BOTTOM 0x0c1016u
+#define EDGE 0x3b4451u
+#define EDGE_LIT 0x5f6a79u
+#define PANEL_ALPHA 0xffu /* see-through panel: only once the layer blends by the picture's alpha */
+#define WELL 0x05070au
+#define SEG_OFF 0x262d37u
+#define SEG_LIT_TOP 0xffffffu
+#define SEG_LIT_BOTTOM 0xa6b4c4u
+#define SEG_MUTED 0x56606du
+#define SEG_UNKNOWN 0x141920u
+#define INK 0xe8edf2u
+#define INK_MUTED 0x8a939eu
+
+/* icon shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
+#define SS 4
+#define Q (2 * SS)
+#define MID (ICON_H * Q / 2)
+#define BODY_L (1 * Q)
+#define CONE_L (6 * Q)
+#define CONE_R (13 * Q)
+#define BODY_HALF (7 * Q / 2)
+#define CONE_HALF (9 * Q)
+#define WAVE_X (10 * Q)
+#define WAVE_R1 (15 * Q / 2)
+#define WAVE_R2 (12 * Q)
+#define WAVE_HALF Q /* half the stroke */
+#define CROSS_X (21 * Q)
+#define CROSS_HALF (9 * Q / 2)
+#define CROSS_THICK (3 * Q / 2) /* stroke across the diagonal */
+
 struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
 static void *own, *surf[2], *ctx;
@@ -184,6 +228,7 @@ static int mine = -1, again, raised, nl, W, H, front, home = -1;
 static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
 
 static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
+static void panel_color(unsigned c) { gf_context_set_fgcolor(ctx, PANEL_ALPHA << 24 | c); }
 
 static void box(int x, int y, int w, int h)
 {
@@ -191,25 +236,109 @@ static void box(int x, int y, int w, int h)
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
 }
 
+static int dist(int a, int b) { return a < b ? b - a : a - b; }
+
+static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of the way */
+{
+    unsigned c = 0;
+    int s;
+    for (s = 0; s < 24; s += 8) {
+        int a = from >> s & 0xff, b = to >> s & 0xff;
+        c |= (unsigned)(a + (b - a) * k / n) << s;
+    }
+    return c;
+}
+
+static unsigned panel_at(int y) { return mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
+
+static int in_speaker(int x, int y)
+{
+    int dy = dist(y, MID);
+    if (x >= BODY_L && x < CONE_L) return dy <= BODY_HALF;
+    if (x < CONE_L || x > CONE_R) return 0;
+    return dy * (CONE_R - CONE_L) <= BODY_HALF * (CONE_R - CONE_L) + (CONE_HALF - BODY_HALF) * (x - CONE_L);
+}
+
+static int in_ring(int d2, int r) { return d2 >= (r - WAVE_HALF) * (r - WAVE_HALF) && d2 <= (r + WAVE_HALF) * (r + WAVE_HALF); }
+
+static int in_waves(int x, int y)
+{
+    int dx = x - WAVE_X, dy = y - MID, d2 = dx * dx + dy * dy;
+    if (dx <= 0 || dist(dy, 0) * 4 > dx * 5) return 0; /* within about 50 degrees */
+    return in_ring(d2, WAVE_R1) || in_ring(d2, WAVE_R2);
+}
+
+static int in_cross(int x, int y)
+{
+    int dx = dist(x, CROSS_X), dy = dist(y, MID);
+    return dx <= CROSS_HALF && dy <= CROSS_HALF && dist(dx, dy) <= CROSS_THICK;
+}
+
+static int coverage(int px, int py) /* samples of the pixel inside the icon, 0 to SS * SS */
+{
+    int i, j, n = 0;
+    for (j = 0; j < SS; ++j)
+        for (i = 0; i < SS; ++i) {
+            int x = px * Q + 2 * i + 1, y = py * Q + 2 * j + 1;
+            n += in_speaker(x, y) || (muted ? in_cross(x, y) : in_waves(x, y));
+        }
+    return n;
+}
+
+static void draw_panel(void)
+{
+    int y;
+    for (y = 0; y < BH; ++y) { panel_color(panel_at(y)); box(0, y, BW, 1); }
+    color(EDGE); box(0, 0, 1, BH); box(BW - 1, 0, 1, BH); box(0, BH - 1, BW, 1);
+    color(EDGE_LIT); box(0, 0, BW, 1);
+}
+
+static void draw_icon(void) /* one rectangle per run of equal coverage */
+{
+    unsigned ink = muted ? INK_MUTED : INK;
+    int x, y;
+    for (y = 0; y < ICON_H; ++y) {
+        int start = 0, a = coverage(0, y), next;
+        for (x = 1; x <= ICON_W; ++x) {
+            next = x < ICON_W ? coverage(x, y) : -1;
+            if (next == a) continue;
+            if (a) { color(mix(panel_at(ICON_Y + y), ink, a, SS * SS)); box(ICON_X + start, ICON_Y + y, x - start, 1); }
+            start = x;
+            a = next;
+        }
+    }
+}
+
+static void draw_segments(int v) /* lit up to the volume, then unlit, then the gaps cut in */
+{
+    int lit = v < 0 ? 0 : v, y, i;
+    color(WELL); box(SEG_X - WELL_PAD, SEG_Y - WELL_PAD, TRACK_W + 2 * WELL_PAD, SEG_H + 2 * WELL_PAD);
+    for (y = 0; y < SEG_H && lit; ++y) {
+        color(muted ? SEG_MUTED : mix(SEG_LIT_TOP, SEG_LIT_BOTTOM, y, SEG_H - 1));
+        box(SEG_X, SEG_Y + y, lit * SEG_PITCH - SEG_GAP, 1);
+    }
+    color(v < 0 ? SEG_UNKNOWN : SEG_OFF); box(SEG_X + lit * SEG_PITCH, SEG_Y, TRACK_W - lit * SEG_PITCH, SEG_H);
+    color(WELL);
+    for (i = 1; i < V_TOP; ++i) box(SEG_X + i * SEG_PITCH - SEG_GAP, SEG_Y, SEG_GAP, SEG_H);
+}
+
 static void paint(int v) /* draws on the hidden picture and then shows it */
 {
-    int b = surf[1] ? !front : 0, i;
+    int b = surf[1] ? !front : 0;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
-    color(0x2a3342); box(0, 0, BW, BH);
-    color(BG); box(1, 1, BW - 2, BH - 2);
-    color(0x1c69d4); box(0, 0, 3, BH);
-    for (i = 0; i < V_TOP; ++i) { /* one segment per step */
-        color(v < 0 ? 0x161b25 : i < v ? (muted ? 0x5a6475 : 0xffffff) : 0x2a3342);
-        box(13 + i * 4, 10, 3, BH - 20);
-    }
+    draw_panel();
+    draw_icon();
+    draw_segments(v);
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
 }
 
 /* ---------- our layer ---------- */
 
-#define RIGHT (W - 9)
-#define BOTTOM (H - 13)
+#define MARGIN_RIGHT 24 /* screen edge to the panel */
+#define MARGIN_BOTTOM 20
+#define RIGHT (W - 1 - MARGIN_RIGHT)
+#define BOTTOM (H - 1 - MARGIN_BOTTOM)
 
 static int look(int n, struct state *s) /* what the driver has now: +0 on, +16 source, +32 place on screen */
 {
