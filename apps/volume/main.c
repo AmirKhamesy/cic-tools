@@ -72,7 +72,8 @@ static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned
 #define V_VOL 0x54u /* volume, 2 bytes */
 #define V_TOP 62 /* highest volume, found on the bench */
 #define M_CLASS 0x842fb80u /* first word of the saved setting that says if the sound is on */
-#define M_STATE 0x4cu /* 4 = muted, 7 = sound on */
+#define M_STATE 0x4cu /* 4 = muted */
+#define M_VOL 0x60u /* live volume, only right once it has moved */
 #define DCMD_NAME 0x40100803
 #define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
 #define MAXMAP 1200
@@ -130,16 +131,17 @@ static int volume_at(unsigned obj) /* -1 = not the volume setting (any more) */
     return v > V_TOP ? -1 : v;
 }
 
-static int mute_at(unsigned obj) /* the state byte, or -1 = not that setting (any more) */
+static int mute_at(unsigned obj, int *vol) /* the state byte, or -1 = not that setting (any more) */
 {
-    unsigned char b[M_STATE + 4] __attribute__((aligned(8)));
+    unsigned char b[M_VOL + 4] __attribute__((aligned(8)));
     if (peek(obj, b, sizeof b) != 0 || le32(b) != M_CLASS || le32(b + 8) != V_ID) return -1;
+    *vol = b[M_VOL];
     return b[M_STATE];
 }
 
 static unsigned find_volume(void) /* searches the main program's own memory, never devices */
 {
-    int n = 0, i, rc, areas = 0, bad = 0;
+    int n = 0, i, rc, areas = 0, bad = 0, mv;
     unsigned found = 0, total = 0;
     rc = devctl(as, DCMD_MAPINFO, maps, sizeof maps, &n);
     if (rc != 0 || n <= 0) { LOG("memory list rc=%d n=%d\n", rc, n); return 0; }
@@ -157,8 +159,8 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
             if (peek(at + o, chunk, want) != 0) { if (++bad > 2000) break; continue; }
             for (k = 0; k + 4 <= want; k += 4) {
                 unsigned w = *(const unsigned *)(const void *)(chunk + k);
-                if (w == M_CLASS && mute_at(at + o + k) >= 0) {
-                    LOG("sound setting at 0x%x: %d\n", at + o + k, mute_at(at + o + k));
+                if (w == M_CLASS && mute_at(at + o + k, &mv) >= 0) {
+                    LOG("sound setting at 0x%x: %d volume %d\n", at + o + k, mute_at(at + o + k, &mv), mv);
                     if (!mobj) mobj = at + o + k;
                 }
                 if (w != V_CLASS || found || volume_at(at + o + k) < 0) continue;
@@ -408,7 +410,7 @@ int main(int argc, char **argv)
     void *dev = 0, *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     const char *ownfile;
-    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2;
+    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0;
     long started = time(0), t;
 
     if (argc > 1 && argv[1][0] == '-') { off = 1; ++argv; --argc; }
@@ -452,9 +454,14 @@ int main(int argc, char **argv)
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = mobj = 0; }
-        m = mobj ? mute_at(mobj) : -1;
+        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = mobj = 0; was_lv = -1; moved = 0; }
+        m = mobj ? mute_at(mobj, &lv) : -1;
         if (m != was_m) { LOG("%5ld s sound state %d\n", t, m); was_m = m; }
+        if (m >= 0 && lv != was_lv) {
+            if (was_lv >= 0 && !moved) { LOG("%5ld s following the live volume now\n", t); moved = 1; }
+            was_lv = lv;
+        }
+        if (moved && m >= 0 && lv <= V_TOP) value = lv; /* the saved one misses the first press after mute */
         if (value != shown || (m == 4) != muted) {
             muted = m == 4;
             LOG("%5ld s volume %d%s\n", t, value, muted ? " muted" : "");
