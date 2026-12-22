@@ -17,12 +17,13 @@ static void bytes(unsigned char *p, int v) { memcpy(p, &v, 4); }
 static void script(void) {            /* what the real CIC may do meanwhile */
     long t = time(0) - t0;
     if (t >= 2 && phase == 0) { int i; phase = 1; for (i = 0; i < 8; ++i) if (!D[i].foreign) D[i].on = 0; memcpy(O, O0, sizeof O); }   /* screen change */
-    if (!getenv("MUTE")) { static int vs; static const struct { int t, v; } V[] = {{3, 23}, {4, 45}, {5, 60}, {6, 9}, {9, 0}}; if (vs < 5 && t >= V[vs].t) setvol(V[vs++].v); }
-    if (getenv("MUTE")) { /* mute, then VOL +: only the live volume moves, to 1 */
-        static int ms; unsigned char b; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR);
-        if (ms == 0 && t >= 1) { ms = 1; b = 4; pwrite(vf, &b, 1, 0xb17004c); }
-        if (ms == 1 && t >= 2) { ms = 2; b = 60; pwrite(vf, &b, 1, 0xb17004c); b = 1; pwrite(vf, &b, 1, 0xb170060); } }
-    if (getenv("TAKE") && t >= 4 && phase == 1) { phase = 2; D[7].foreign = 1; D[7].on = 1; D[7].dst[0] = D[7].dst[1] = 0; D[7].dst[2] = 1279; D[7].dst[3] = 479; }
+    if (getenv("ONCE")) { static int done; if (!done && t >= atoi(getenv("ONCE"))) { done = 1; setvol(30); } }   /* one change at that second */
+    else if (!getenv("MUTE") && !getenv("STILL")) { static int vs; static const struct { int t, v; } V[] = {{3, 23}, {4, 45}, {5, 60}, {6, 9}, {9, 0}}; if (vs < 5 && t >= V[vs].t) setvol(V[vs++].v); }
+    if (getenv("MUTE")) { /* mute at that second, then VOL +: only the live volume moves, to 1 */
+        static int ms; unsigned char b; long at = atoi(getenv("MUTE")); if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR);
+        if (ms == 0 && t >= at) { ms = 1; b = 4; pwrite(vf, &b, 1, 0xb17004c); }
+        if (ms == 1 && t >= at + 1) { ms = 2; b = 60; pwrite(vf, &b, 1, 0xb17004c); b = 1; pwrite(vf, &b, 1, 0xb170060); } }
+    if (getenv("TAKE") && t >= atoi(getenv("TAKE")) && phase == 1) { phase = 2; D[7].foreign = 1; D[7].on = 1; D[7].dst[0] = D[7].dst[1] = 0; D[7].dst[2] = 1279; D[7].dst[3] = 479; }
 }
 int gf_dev_attach(void **d, const char *n, void *i) { int k; t0 = time(0); for (k = 0; k < 8; ++k) { D[k].src[2] = D[k].dst[2] = 1279; D[k].src[3] = D[k].dst[3] = 479; } D[2].on = D[2].foreign = 1; D[6].foreign = 1; *d = D; mode2d = getenv("NO2D") ? 0 : 1; return 0; }
 void gf_dev_detach(void *d) { fprintf(stderr, "MOCK: device reads %d bad=%d updates=%d left: surfaces %d layers %d contexts %d | on:", dev_reads, bad, updates, live_surf, live_lay, live_ctx); for (int i = 0; i < 8; ++i) fprintf(stderr, "%d", D[i].on); fprintf(stderr, " order:"); for (int i = 0; i < 8; ++i) fprintf(stderr, "%u", O[i]); fprintf(stderr, " dst of 7: %d,%d,%d,%d\n", D[7].dst[0], D[7].dst[1], D[7].dst[2], D[7].dst[3]); }
