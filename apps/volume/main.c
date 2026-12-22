@@ -71,12 +71,15 @@ static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned
 #define V_TAG 0x73726550u /* "Pers" at +0x3c */
 #define V_VOL 0x54u /* volume, 2 bytes */
 #define V_TOP 62 /* highest volume, found on the bench */
+#define M_CLASS 0x842fb80u /* first word of the saved setting that says if the sound is on */
+#define M_STATE 0x4cu /* 4 = muted, 7 = sound on */
 #define DCMD_NAME 0x40100803
 #define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
 #define MAXMAP 1200
 
 static int as = -1;
-static unsigned vobj;
+static unsigned vobj, mobj;
+static int muted;
 static unsigned char chunk[32768 + 8] __attribute__((aligned(8)));
 static unsigned char maps[MAXMAP * 48] __attribute__((aligned(8)));
 
@@ -127,6 +130,13 @@ static int volume_at(unsigned obj) /* -1 = not the volume setting (any more) */
     return v > V_TOP ? -1 : v;
 }
 
+static int mute_at(unsigned obj) /* the state byte, or -1 = not that setting (any more) */
+{
+    unsigned char b[M_STATE + 4] __attribute__((aligned(8)));
+    if (peek(obj, b, sizeof b) != 0 || le32(b) != M_CLASS || le32(b + 8) != V_ID) return -1;
+    return b[M_STATE];
+}
+
 static unsigned find_volume(void) /* searches the main program's own memory, never devices */
 {
     int n = 0, i, rc, areas = 0, bad = 0;
@@ -134,7 +144,7 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
     rc = devctl(as, DCMD_MAPINFO, maps, sizeof maps, &n);
     if (rc != 0 || n <= 0) { LOG("memory list rc=%d n=%d\n", rc, n); return 0; }
     if (n > MAXMAP) n = MAXMAP;
-    for (i = 0; i < n && !stopping && !found; ++i) {
+    for (i = 0; i < n && !stopping; ++i) {
         const unsigned char *m = maps + i * 48;
         unsigned at = le32(m), size = le32(m + 8), flags = le32(m + 16), o;
         if (le32(m + 4) || le32(m + 12) || size > 0x8000000u || (at & 3)) continue;
@@ -142,14 +152,18 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
         if ((flags & 3) != 2 || (flags & 0x10000) || (flags & 0x300) != 0x300 || (flags & 0x1000)) continue;
         if (total + size > 0x6000000u) continue;
         ++areas; total += size;
-        for (o = 0; o < size && !stopping && !found; o += 32768) {
+        for (o = 0; o < size && !stopping; o += 32768) {
             unsigned want = size - o > 32768 ? 32768 : size - o, k;
             if (peek(at + o, chunk, want) != 0) { if (++bad > 2000) break; continue; }
             for (k = 0; k + 4 <= want; k += 4) {
-                if (*(const unsigned *)(const void *)(chunk + k) != V_CLASS || volume_at(at + o + k) < 0) continue;
+                unsigned w = *(const unsigned *)(const void *)(chunk + k);
+                if (w == M_CLASS && mute_at(at + o + k) >= 0) {
+                    LOG("sound setting at 0x%x: %d\n", at + o + k, mute_at(at + o + k));
+                    if (!mobj) mobj = at + o + k;
+                }
+                if (w != V_CLASS || found || volume_at(at + o + k) < 0) continue;
                 found = at + o + k;
                 LOG("volume setting at 0x%x: %d\n", found, volume_at(found));
-                break;
             }
             usleep(2000); /* go easy on the CIC */
         }
@@ -183,7 +197,7 @@ static void paint(int v) /* draws on the hidden picture and then shows it */
     color(BG); box(1, 1, BW - 2, BH - 2);
     color(0x1c69d4); box(0, 0, 3, BH);
     for (i = 0; i < V_TOP; ++i) { /* one segment per step */
-        color(v < 0 ? 0x161b25 : i < v ? 0xffffff : 0x2a3342);
+        color(v < 0 ? 0x161b25 : i < v ? (muted ? 0x5a6475 : 0xffffff) : 0x2a3342);
         box(13 + i * 4, 10, 3, BH - 20);
     }
     gf_draw_flush(ctx); gf_draw_end(ctx);
@@ -394,7 +408,7 @@ int main(int argc, char **argv)
     void *dev = 0, *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     const char *ownfile;
-    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0;
+    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2;
     long started = time(0), t;
 
     if (argc > 1 && argv[1][0] == '-') { off = 1; ++argv; --argc; }
@@ -438,9 +452,12 @@ int main(int argc, char **argv)
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = 0; }
-        if (value != shown) {
-            LOG("%5ld s volume %d\n", t, value);
+        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = mobj = 0; }
+        m = mobj ? mute_at(mobj) : -1;
+        if (m != was_m) { LOG("%5ld s sound state %d\n", t, m); was_m = m; }
+        if (value != shown || (m == 4) != muted) {
+            muted = m == 4;
+            LOG("%5ld s volume %d%s\n", t, value, muted ? " muted" : "");
             shown = value;
             if (mine >= 0) { paint(shown); place(); }
         }
