@@ -173,39 +173,35 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 
 /* ---------- drawing ---------- */
 
-#define PAD 14 /* panel edge to the icon and the track */
+#define PAD 16 /* panel edge to the icon and the bar */
 #define ICON_W 26
 #define ICON_H 22
 #define ICON_X PAD
 #define ICON_Y ((BH - ICON_H) / 2)
-#define SEG_W 3
-#define SEG_GAP 1
-#define SEG_PITCH (SEG_W + SEG_GAP)
-#define SEG_H 12
-#define SEG_X (ICON_X + ICON_W + PAD)
-#define SEG_Y ((BH - SEG_H) / 2)
-#define TRACK_W (V_TOP * SEG_PITCH - SEG_GAP)
-#define WELL_PAD 2 /* recessed frame around the segments */
-#define BW (SEG_X + TRACK_W + WELL_PAD + PAD)
+#define BAR_W 236
+#define BAR_H 10
+#define BAR_X (ICON_X + ICON_W + 14)
+#define BAR_Y ((BH - BAR_H) / 2)
+#define BW (BAR_X + BAR_W + PAD)
 #define BH 40
 
-#define PANEL_TOP 0x283039u
-#define PANEL_BOTTOM 0x0c1016u
-#define EDGE 0x3b4451u
-#define EDGE_LIT 0x5f6a79u
+#define PANEL_TOP 0x1f2631u
+#define PANEL_BOTTOM 0x0a0d12u
 #define PANEL_ALPHA 0xffu /* see-through panel: only once the layer blends by the picture's alpha */
-#define WELL 0x05070au
-#define SEG_OFF 0x262d37u
-#define SEG_LIT_TOP 0xffffffu
-#define SEG_LIT_BOTTOM 0xa6b4c4u
-#define SEG_MUTED 0x56606du
-#define SEG_UNKNOWN 0x141920u
+#define SHEEN 0x343d4au /* top edge catching the light */
+#define TRACK 0x2c3440u
+#define TRACK_UNKNOWN 0x1c222bu
+#define FILL_TOP 0xdce9f8u /* CIC light steel blue */
+#define FILL_BOTTOM 0x8eaed6u
+#define MUTED_TOP 0x6b7480u
+#define MUTED_BOTTOM 0x4d5560u
 #define INK 0xe8edf2u
-#define INK_MUTED 0x8a939eu
+#define INK_MUTED 0x8c95a1u
 
-/* icon shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
+/* shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
 #define SS 4
 #define Q (2 * SS)
+#define SAMPLES (SS * SS)
 #define MID (ICON_H * Q / 2)
 #define BODY_L (1 * Q)
 #define CONE_L (6 * Q)
@@ -216,9 +212,11 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 #define WAVE_R1 (15 * Q / 2)
 #define WAVE_R2 (12 * Q)
 #define WAVE_HALF Q /* half the stroke */
-#define CROSS_X (21 * Q)
+#define CROSS_X (41 * Q / 2)
 #define CROSS_HALF (9 * Q / 2)
-#define CROSS_THICK (3 * Q / 2) /* stroke across the diagonal */
+#define CROSS_THICK (7 * Q / 4) /* stroke across the diagonal */
+#define RADIUS (BAR_H * Q / 2)
+#define UNKNOWN (-1) /* fill end while the volume is not known */
 
 struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
@@ -251,6 +249,11 @@ static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of
 
 static unsigned panel_at(int y) { return mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
 
+static unsigned fill_at(int row) /* colour of the fill on that row of the bar */
+{
+    return muted ? mix(MUTED_TOP, MUTED_BOTTOM, row, BAR_H - 1) : mix(FILL_TOP, FILL_BOTTOM, row, BAR_H - 1);
+}
+
 static int in_speaker(int x, int y)
 {
     int dy = dist(y, MID);
@@ -274,52 +277,66 @@ static int in_cross(int x, int y)
     return dx <= CROSS_HALF && dy <= CROSS_HALF && dist(dx, dy) <= CROSS_THICK;
 }
 
-static int coverage(int px, int py) /* samples of the pixel inside the icon, 0 to SS * SS */
+static int in_pill(int x, int y, int len) /* bar with round ends, from 0 to len */
+{
+    int dy = dist(y, RADIUS), dx;
+    if (x < 0 || x > len) return 0;
+    dx = x < RADIUS ? RADIUS - x : x > len - RADIUS ? x - (len - RADIUS) : 0;
+    return dx * dx + dy * dy <= RADIUS * RADIUS;
+}
+
+static unsigned icon_at(int x, int y, int unused) /* speaker, with waves or with a cross */
 {
     int i, j, n = 0;
+    (void)unused;
     for (j = 0; j < SS; ++j)
         for (i = 0; i < SS; ++i) {
-            int x = px * Q + 2 * i + 1, y = py * Q + 2 * j + 1;
-            n += in_speaker(x, y) || (muted ? in_cross(x, y) : in_waves(x, y));
+            int sx = (x - ICON_X) * Q + 2 * i + 1, sy = (y - ICON_Y) * Q + 2 * j + 1;
+            n += in_speaker(sx, sy) || (muted ? in_cross(sx, sy) : in_waves(sx, sy));
         }
-    return n;
+    return mix(panel_at(y), muted ? INK_MUTED : INK, n, SAMPLES);
+}
+
+static unsigned bar_at(int x, int y, int end) /* track, and the fill up to end */
+{
+    int i, j, track = 0, fill = 0;
+    for (j = 0; j < SS; ++j)
+        for (i = 0; i < SS; ++i) {
+            int sx = (x - BAR_X) * Q + 2 * i + 1, sy = (y - BAR_Y) * Q + 2 * j + 1;
+            track += in_pill(sx, sy, BAR_W * Q);
+            fill += in_pill(sx, sy, end);
+        }
+    return mix(mix(panel_at(y), end == UNKNOWN ? TRACK_UNKNOWN : TRACK, track, SAMPLES), fill_at(y - BAR_Y), fill, SAMPLES);
+}
+
+static int fill_end(int v) /* where the fill stops, never shorter than a dot */
+{
+    int end = BAR_W * Q * v / V_TOP;
+    if (v <= 0) return v < 0 ? UNKNOWN : 0;
+    return end < 2 * RADIUS ? 2 * RADIUS : end;
+}
+
+static void draw_area(int x0, int y0, int w, int h, unsigned (*shade)(int, int, int), int arg) /* one rectangle per run of one colour */
+{
+    int x, y;
+    for (y = y0; y < y0 + h; ++y) {
+        int start = x0;
+        unsigned c = shade(x0, y, arg);
+        for (x = x0 + 1; x <= x0 + w; ++x) {
+            unsigned next = x < x0 + w ? shade(x, y, arg) : ~0u;
+            if (next == c) continue;
+            color(c); box(start, y, x - start, 1);
+            start = x;
+            c = next;
+        }
+    }
 }
 
 static void draw_panel(void)
 {
     int y;
     for (y = 0; y < BH; ++y) { panel_color(panel_at(y)); box(0, y, BW, 1); }
-    color(EDGE); box(0, 0, 1, BH); box(BW - 1, 0, 1, BH); box(0, BH - 1, BW, 1);
-    color(EDGE_LIT); box(0, 0, BW, 1);
-}
-
-static void draw_icon(void) /* one rectangle per run of equal coverage */
-{
-    unsigned ink = muted ? INK_MUTED : INK;
-    int x, y;
-    for (y = 0; y < ICON_H; ++y) {
-        int start = 0, a = coverage(0, y), next;
-        for (x = 1; x <= ICON_W; ++x) {
-            next = x < ICON_W ? coverage(x, y) : -1;
-            if (next == a) continue;
-            if (a) { color(mix(panel_at(ICON_Y + y), ink, a, SS * SS)); box(ICON_X + start, ICON_Y + y, x - start, 1); }
-            start = x;
-            a = next;
-        }
-    }
-}
-
-static void draw_segments(int v) /* lit up to the volume, then unlit, then the gaps cut in */
-{
-    int lit = v < 0 ? 0 : v, y, i;
-    color(WELL); box(SEG_X - WELL_PAD, SEG_Y - WELL_PAD, TRACK_W + 2 * WELL_PAD, SEG_H + 2 * WELL_PAD);
-    for (y = 0; y < SEG_H && lit; ++y) {
-        color(muted ? SEG_MUTED : mix(SEG_LIT_TOP, SEG_LIT_BOTTOM, y, SEG_H - 1));
-        box(SEG_X, SEG_Y + y, lit * SEG_PITCH - SEG_GAP, 1);
-    }
-    color(v < 0 ? SEG_UNKNOWN : SEG_OFF); box(SEG_X + lit * SEG_PITCH, SEG_Y, TRACK_W - lit * SEG_PITCH, SEG_H);
-    color(WELL);
-    for (i = 1; i < V_TOP; ++i) box(SEG_X + i * SEG_PITCH - SEG_GAP, SEG_Y, SEG_GAP, SEG_H);
+    panel_color(SHEEN); box(0, 0, BW, 1);
 }
 
 static void paint(int v) /* draws on the hidden picture and then shows it */
@@ -327,8 +344,8 @@ static void paint(int v) /* draws on the hidden picture and then shows it */
     int b = surf[1] ? !front : 0;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     draw_panel();
-    draw_icon();
-    draw_segments(v);
+    draw_area(ICON_X, ICON_Y, ICON_W, ICON_H, icon_at, 0);
+    draw_area(BAR_X, BAR_Y, BAR_W, BAR_H, bar_at, fill_end(v));
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
 }
