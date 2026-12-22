@@ -7,7 +7,7 @@
 #include <unistd.h>
 #define OBJ 0xb1a0000u
 static int vf = -1, dev_reads, shots; static void *shown_s;
-static void setvol(int v) { unsigned char b = v; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, &b, 1, OBJ + 0x7c); }
+static void setvol(int v) { unsigned char b = v; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, &b, 1, OBJ + 0x54); }
 
 struct drv { int on, src[4], dst[4], foreign; } D[8];
 struct lay { int n, passive, on, dirty, src[4], dst[4]; };
@@ -51,8 +51,8 @@ void gf_draw_rect(void *c, int a, int b, int x, int y) { struct ctx *q = c; if (
 int open64(const char *p, int f, ...) { return open(p, f); }
 long long lseek64(int fd, long long o, int w) { if (o >= 0x50000000) ++dev_reads; return lseek(fd, o, w); }
 int *__get_errno_ptr(void) { static int e; return &e; }
-int devctl(int fd, int c, void *p, unsigned n, int *got) { if (c == 0x40100803) { strcpy((char *)p + 8, getenv("PNAME") ? getenv("PNAME") : "usr/HBproject/CicHighEceUsaSecond"); return 0; }
-    static const unsigned A[][3] = {{0x8040000, 0x2000000, 0x502}, {0x9f53000, 0x1e0000, 0x80302}, {0xa1f0000, 0x80000, 0x80382}, {0xb000000, 0x300000, 0x80382}, {0x7f00000, 0x80000, 0x81382}, {0x50000000, 0x100000, 0x10301}, {0x51000000, 0x100000, 0x90302}};
+int devctl(int fd, int c, void *p, unsigned n, int *got) { if (c == 0x40100803) { strcpy((char *)p + 8, getenv("PNAME") ? getenv("PNAME") : "usr/HBproject/CicHighEceUsaRoot"); return 0; }
+    static const unsigned A[][3] = {{0x8040000, 0x2000000, 0x502}, {0x9f53000, 0x1e0000, 0x80302}, {0xb000000, 0x300000, 0x80382}, {0x7f00000, 0x80000, 0x81382}, {0x50000000, 0x100000, 0x10301}, {0x51000000, 0x100000, 0x90302}};
     unsigned char *b = p; if (c != 0x40300802) ++bad; memset(p, 0, 6 * 48);
     for (int i = 0; i < 6; ++i) { memcpy(b + 48 * i, &A[i][0], 4); memcpy(b + 48 * i + 8, &A[i][1], 4); memcpy(b + 48 * i + 16, &A[i][2], 4); }
     *got = 6; return 0; }

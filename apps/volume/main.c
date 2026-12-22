@@ -64,14 +64,13 @@ static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned
 /* ---------- reading the volume ---------- */
 
 #define V_HEADER 0x8040000u
-#define V_CODE 0x1f12938u /* code size in the header, at +0x84 */
-#define V_TEXT_AT 0x99355e4u
-#define V_TEXT "AM::handleMostEvent_GET VolumeActual"
-#define V_CLASS 0x9e3fc1cu /* first word of the volume object */
-#define V_KIND 0x3u /* at +0x0a; the other objects like it have 1 or 2 there */
-#define V_VOL 0x7cu /* volume, in the volume object */
+#define V_CODE 0x466444u /* code size in the header, at +0x84 */
+#define V_DATA 0x84a7444u /* where the data starts, in the header at +0x9c */
+#define V_CLASS 0x83f346cu /* first word of the saved setting that holds the volume */
+#define V_ID 0x10017u /* at +0x08 */
+#define V_TAG 0x73726550u /* "Pers" at +0x3c */
+#define V_VOL 0x54u /* volume, 2 bytes */
 #define V_TOP 62 /* highest volume, found on the bench */
-#define V_NEAR 0xa200000u /* the volume object was always between here and +0x40000 */
 #define DCMD_NAME 0x40100803
 #define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
 #define MAXMAP 1200
@@ -97,11 +96,10 @@ static int ends_with(const char *s, const char *e)
     return 1;
 }
 
-static int known_program(const char *proc) /* 1 = BMW's audio program, the version we know */
+static int known_program(const char *proc) /* 1 = BMW's main program, the version we know */
 {
-    static const char want[] = V_TEXT;
     static unsigned char nm[520] __attribute__((aligned(8)));
-    char path[64], got[sizeof want];
+    char path[64];
     const char *name;
     int i, rc;
     for (i = 0; proc[i]; ++i) if (i > 40) return 0;
@@ -110,29 +108,26 @@ static int known_program(const char *proc) /* 1 = BMW's audio program, the versi
     memset(nm, 0, sizeof nm);
     rc = devctl(as, DCMD_NAME, nm, 513, 0);
     name = rc == 0 && nm[8] ? (const char *)nm + 8 : "?";
-    if (name[0] != '?' && !ends_with(name, "Second")) { LOG("%s: %s\n", proc, name); close(as); as = -1; return 0; }
+    if (name[0] != '?' && !ends_with(name, "Root")) { LOG("%s: %s\n", proc, name); close(as); as = -1; return 0; }
     /* header first: in other programs nothing else is read */
-    memset(chunk, 0, 136);
-    rc = peek(V_HEADER, chunk, 136);
-    LOG("%s: %s read %d header %08x code size %08x\n", proc, name, rc, le32(chunk), le32(chunk + 0x84));
-    if (rc == 0 && le32(chunk) == 0x464c457fu && le32(chunk + 0x84) == V_CODE && peek(V_TEXT_AT, got, sizeof got) == 0) {
-        for (i = 0; i < (int)sizeof want - 1 && got[i] == want[i]; ++i) ; /* the text goes on after this */
-        if (i == (int)sizeof want - 1) return 1;
-        LOG("text at 0x%x is not ours\n", V_TEXT_AT);
-    }
+    memset(chunk, 0, 0xa0);
+    rc = peek(V_HEADER, chunk, 0xa0);
+    LOG("%s: %s read %d header %08x code size %08x data %08x\n", proc, name, rc, le32(chunk), le32(chunk + 0x84), le32(chunk + 0x9c));
+    if (rc == 0 && le32(chunk) == 0x464c457fu && le32(chunk + 0x84) == V_CODE && le32(chunk + 0x9c) == V_DATA) return 1;
     close(as); as = -1;
     return 0;
 }
 
-static int volume_at(unsigned obj) /* -1 = not the volume object (any more) */
+static int volume_at(unsigned obj) /* -1 = not the volume setting (any more) */
 {
-    unsigned char b[V_VOL + 4] __attribute__((aligned(8)));
-    if (peek(obj, b, sizeof b) != 0 || le32(b) != V_CLASS) return -1;
-    if (b[0xa] != V_KIND || b[0xb] != 0 || b[V_VOL] > V_TOP) return -1;
-    return b[V_VOL];
+    unsigned char b[V_VOL + 2] __attribute__((aligned(8)));
+    int v;
+    if (peek(obj, b, sizeof b) != 0 || le32(b) != V_CLASS || le32(b + 8) != V_ID || le32(b + 0x3c) != V_TAG) return -1;
+    v = b[V_VOL] | b[V_VOL + 1] << 8;
+    return v > V_TOP ? -1 : v;
 }
 
-static unsigned find_volume(unsigned lo, unsigned hi) /* searches the audio program's own memory, never devices */
+static unsigned find_volume(void) /* searches the main program's own memory, never devices */
 {
     int n = 0, i, rc, areas = 0, bad = 0;
     unsigned found = 0, total = 0;
@@ -143,9 +138,6 @@ static unsigned find_volume(unsigned lo, unsigned hi) /* searches the audio prog
         const unsigned char *m = maps + i * 48;
         unsigned at = le32(m), size = le32(m + 8), flags = le32(m + 16), o;
         if (le32(m + 4) || le32(m + 12) || size > 0x8000000u || (at & 3)) continue;
-        if (at + size <= lo || at >= hi) continue;
-        if (at < lo) { size -= lo - at; at = lo; }
-        if (at + size > hi) size = hi - at;
         /* private, not a device, read + write, not a stack */
         if ((flags & 3) != 2 || (flags & 0x10000) || (flags & 0x300) != 0x300 || (flags & 0x1000)) continue;
         if (total + size > 0x6000000u) continue;
@@ -156,7 +148,7 @@ static unsigned find_volume(unsigned lo, unsigned hi) /* searches the audio prog
             for (k = 0; k + 4 <= want; k += 4) {
                 if (*(const unsigned *)(const void *)(chunk + k) != V_CLASS || volume_at(at + o + k) < 0) continue;
                 found = at + o + k;
-                LOG("volume object at 0x%x: %d\n", found, volume_at(found));
+                LOG("volume setting at 0x%x: %d\n", found, volume_at(found));
                 break;
             }
             usleep(2000); /* go easy on the CIC */
@@ -424,8 +416,8 @@ int main(int argc, char **argv)
     if (W < 800 || H < 400 || W > 2048 || H > 1024) { LOG("unexpected screen size\n"); goto end; }
     if (off) { clean_up(disp, ownfile); goto end; }
 
-    for (i = 3; i < argc && as < 0; ++i) if (known_program(argv[i])) LOG("audio program %s\n", argv[i]);
-    if (as < 0) LOG("audio program not found or another version (%d checked)\n", argc - 3);
+    for (i = 3; i < argc && as < 0; ++i) if (known_program(argv[i])) LOG("main program %s\n", argv[i]);
+    if (as < 0) LOG("main program not found or another version (%d checked)\n", argc - 3);
 
     for (nl = 0; nl < MAXL && gf_layer_attach(&L[nl].peek, disp, (unsigned)nl, 1) == 0; ++nl) ;
     LOG("layers %d\n", nl);
@@ -442,12 +434,11 @@ int main(int argc, char **argv)
         t = time(0) - started;
         if (as >= 0 && !vobj && --retry <= 0 && tries < 60) {
             ++tries;
-            vobj = find_volume(V_NEAR, V_NEAR + 0x40000); /* first where it usually is */
-            if (!vobj) vobj = find_volume(0, 0xffffffffu);
+            vobj = find_volume();
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the volume object is gone, looking again\n", t); vobj = 0; }
+        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = 0; }
         if (value != shown) {
             LOG("%5ld s volume %d\n", t, value);
             shown = value;
