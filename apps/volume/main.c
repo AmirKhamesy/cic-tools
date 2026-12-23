@@ -48,10 +48,7 @@ extern void gf_draw_rect(void *, int, int, int, int);
 
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
-#define BW 272
-#define BH 32
 #define FMT 0x1420 /* BGRA8888 */
-#define BG 0x0b0f17u
 
 static FILE *lg;
 static int loglines;
@@ -176,6 +173,57 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 
 /* ---------- drawing ---------- */
 
+#define PAD 14 /* panel edge to the icon and the track */
+#define ICON_W 26
+#define ICON_H 22
+#define ICON_X PAD
+#define ICON_Y ((BH - ICON_H) / 2)
+#define WELL_W 246 /* sunken track */
+#define WELL_H 14
+#define WELL_X (ICON_X + ICON_W + 12)
+#define WELL_Y ((BH - WELL_H) / 2)
+#define INSET 2 /* well edge to the fill */
+#define FILL_W (WELL_W - 2 * INSET)
+#define FILL_H (WELL_H - 2 * INSET)
+#define FILL_X (WELL_X + INSET)
+#define FILL_Y (WELL_Y + INSET)
+#define BW (WELL_X + WELL_W + PAD)
+#define BH 44
+
+#define PANEL_TOP 0x505256u /* CIC menu row: silver grey down to charcoal */
+#define PANEL_BOTTOM 0x26282bu
+#define PANEL_ALPHA 0xffu /* see-through panel: only once the layer blends by the picture's alpha */
+#define FRAME 0x0d0e10u
+#define BEVEL 0x8c8e93u /* light inner edge along the top */
+#define TRACK 0x141518u
+#define LIP 0x6c6e73u /* light edge under the well, so it looks sunken */
+#define FILL_EDGE 0xffc985u /* CIC amber, lighter on the top edge like its selection outline */
+#define FILL_TOP 0xf39b3fu
+#define FILL_BOTTOM 0xd8731fu
+#define MUTED_EDGE 0xb9bbbfu
+#define MUTED_TOP 0x9d9fa3u
+#define MUTED_BOTTOM 0x7e8084u
+#define INK 0xffffffu
+#define INK_MUTED 0xc6c8ccu
+
+/* shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
+#define SS 4
+#define Q (2 * SS)
+#define SAMPLES (SS * SS)
+#define MID (ICON_H * Q / 2)
+#define BODY_L (1 * Q)
+#define CONE_L (6 * Q)
+#define CONE_R (13 * Q)
+#define BODY_HALF (7 * Q / 2)
+#define CONE_HALF (9 * Q)
+#define WAVE_X (10 * Q)
+#define WAVE_R1 (15 * Q / 2)
+#define WAVE_R2 (12 * Q)
+#define WAVE_HALF Q /* half the stroke */
+#define CROSS_X (41 * Q / 2)
+#define CROSS_HALF (9 * Q / 2)
+#define CROSS_THICK (7 * Q / 4) /* stroke across the diagonal */
+
 struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
 static void *own, *surf[2], *ctx;
@@ -184,6 +232,7 @@ static int mine = -1, again, raised, nl, W, H, front, home = -1, visible = 1;
 static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
 
 static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
+static void panel_color(unsigned c) { gf_context_set_fgcolor(ctx, PANEL_ALPHA << 24 | c); }
 
 static void box(int x, int y, int w, int h)
 {
@@ -191,25 +240,113 @@ static void box(int x, int y, int w, int h)
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
 }
 
+static int dist(int a, int b) { return a < b ? b - a : a - b; }
+
+static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of the way */
+{
+    unsigned c = 0;
+    int s;
+    for (s = 0; s < 24; s += 8) {
+        int a = from >> s & 0xff, b = to >> s & 0xff;
+        c |= (unsigned)(a + (b - a) * k / n) << s;
+    }
+    return c;
+}
+
+static unsigned panel_at(int y) { return mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
+
+static unsigned fill_at(int row) /* colour of the fill on that row, the top row lighter */
+{
+    if (row == 0) return muted ? MUTED_EDGE : FILL_EDGE;
+    return muted ? mix(MUTED_TOP, MUTED_BOTTOM, row - 1, FILL_H - 2) : mix(FILL_TOP, FILL_BOTTOM, row - 1, FILL_H - 2);
+}
+
+static int in_speaker(int x, int y)
+{
+    int dy = dist(y, MID);
+    if (x >= BODY_L && x < CONE_L) return dy <= BODY_HALF;
+    if (x < CONE_L || x > CONE_R) return 0;
+    return dy * (CONE_R - CONE_L) <= BODY_HALF * (CONE_R - CONE_L) + (CONE_HALF - BODY_HALF) * (x - CONE_L);
+}
+
+static int in_ring(int d2, int r) { return d2 >= (r - WAVE_HALF) * (r - WAVE_HALF) && d2 <= (r + WAVE_HALF) * (r + WAVE_HALF); }
+
+static int in_waves(int x, int y)
+{
+    int dx = x - WAVE_X, dy = y - MID, d2 = dx * dx + dy * dy;
+    if (dx <= 0 || dist(dy, 0) * 4 > dx * 5) return 0; /* within about 50 degrees */
+    return in_ring(d2, WAVE_R1) || in_ring(d2, WAVE_R2);
+}
+
+static int in_cross(int x, int y)
+{
+    int dx = dist(x, CROSS_X), dy = dist(y, MID);
+    return dx <= CROSS_HALF && dy <= CROSS_HALF && dist(dx, dy) <= CROSS_THICK;
+}
+
+static unsigned icon_at(int x, int y) /* speaker, with waves or with a cross */
+{
+    int i, j, n = 0;
+    for (j = 0; j < SS; ++j)
+        for (i = 0; i < SS; ++i) {
+            int sx = (x - ICON_X) * Q + 2 * i + 1, sy = (y - ICON_Y) * Q + 2 * j + 1;
+            n += in_speaker(sx, sy) || (muted ? in_cross(sx, sy) : in_waves(sx, sy));
+        }
+    return mix(panel_at(y), muted ? INK_MUTED : INK, n, SAMPLES);
+}
+
+static void draw_icon(void) /* one rectangle per run of one colour */
+{
+    int x, y;
+    for (y = ICON_Y; y < ICON_Y + ICON_H; ++y) {
+        int start = ICON_X;
+        unsigned c = icon_at(ICON_X, y);
+        for (x = ICON_X + 1; x <= ICON_X + ICON_W; ++x) {
+            unsigned next = x < ICON_X + ICON_W ? icon_at(x, y) : ~0u;
+            if (next == c) continue;
+            color(c); box(start, y, x - start, 1);
+            start = x;
+            c = next;
+        }
+    }
+}
+
+static void draw_panel(void)
+{
+    int y;
+    for (y = 0; y < BH; ++y) { panel_color(panel_at(y)); box(0, y, BW, 1); }
+    color(FRAME); box(0, 0, BW, 1); box(0, BH - 1, BW, 1); box(0, 0, 1, BH); box(BW - 1, 0, 1, BH);
+    color(BEVEL); box(1, 1, BW - 2, 1);
+}
+
+static void draw_track(int v) /* the fill ends smoothly between two pixels */
+{
+    int end = FILL_W * Q * v / V_TOP, full = end / Q, part = end % Q, y;
+    color(LIP); box(WELL_X, WELL_Y + WELL_H, WELL_W, 1);
+    color(TRACK); box(WELL_X, WELL_Y, WELL_W, WELL_H);
+    for (y = 0; y < FILL_H; ++y) {
+        color(fill_at(y)); box(FILL_X, FILL_Y + y, full, 1);
+        if (part) { color(mix(TRACK, fill_at(y), part, Q)); box(FILL_X + full, FILL_Y + y, 1, 1); }
+    }
+}
+
 static void paint(int v) /* draws on the hidden picture and then shows it */
 {
-    int b = surf[1] ? !front : 0, i;
+    int b = surf[1] ? !front : 0;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
-    color(0x2a3342); box(0, 0, BW, BH);
-    color(BG); box(1, 1, BW - 2, BH - 2);
-    color(0x1c69d4); box(0, 0, 3, BH);
-    for (i = 0; i < V_TOP; ++i) { /* one segment per step */
-        color(v < 0 ? 0x161b25 : i < v ? (muted ? 0x5a6475 : 0xffffff) : 0x2a3342);
-        box(13 + i * 4, 10, 3, BH - 20);
-    }
+    draw_panel();
+    draw_icon();
+    draw_track(v);
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
 }
 
 /* ---------- our layer ---------- */
 
-#define RIGHT (W - 9)
-#define BOTTOM (H - 13)
+#define MARGIN_RIGHT 24 /* screen edge to the panel */
+#define MARGIN_BOTTOM 20
+#define RIGHT (W - 1 - MARGIN_RIGHT)
+#define BOTTOM (H - 1 - MARGIN_BOTTOM)
 
 static int look(int n, struct state *s) /* what the driver has now: +0 on, +16 source, +32 place on screen */
 {
@@ -242,6 +379,12 @@ static int place(void)
     gf_layer_set_dst_viewport(own, RIGHT - BW + 1, BOTTOM - BH + 1, RIGHT, BOTTOM);
     gf_layer_set_blending(own, opaque);
     if (visible) gf_layer_enable(own); else gf_layer_disable(own); /* off keeps the layer ours, just not shown */
+    return gf_layer_update(own, 0);
+}
+
+static int switch_off(void) /* keeps the layer, shows nothing */
+{
+    gf_layer_disable(own);
     return gf_layer_update(own, 0);
 }
 
@@ -281,7 +424,7 @@ static int claim(void *disp, int n, int value)
     paint(value);
     rc = place();
     LOG("layer %d: placed %s, rc=%d\n", n, visible ? "shown" : "hidden", rc);
-    if (rc != 0) { gf_layer_disable(own); gf_layer_update(own, 0); drop(); return -1; }
+    if (rc != 0) { switch_off(); drop(); return -1; }
     return 0;
 }
 
@@ -351,7 +494,7 @@ static void claim_next(void *disp, int value) /* first free layer that works, mo
     LOG("no free layer left\n");
 }
 
-static void watch_layers(void *disp, const char *ownfile, int value, long t)
+static void watch_layers(void *disp, const char *ownfile, int value, long t) /* value -1 = unknown, keep ours off */
 {
     static int fails;
     int i, rc;
@@ -363,7 +506,7 @@ static void watch_layers(void *disp, const char *ownfile, int value, long t)
                 LOG("%5ld s layer %d: somebody else uses it now, letting go\n", t, i);
                 drop();
                 L[i].last = s;
-                claim_next(disp, value);
+                if (value >= 0) claim_next(disp, value);
                 save_own(ownfile);
             } else if (s.on != visible) {
                 rc = place();
@@ -443,7 +586,7 @@ int main(int argc, char **argv)
     void *dev = 0, *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     const char *ownfile;
-    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0, src, was_src = -1;
+    int rc, i, off = 0, tick = 0, value, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0, src, was_src = -1;
     long started = time(0), t;
 
     if (argc > 1 && argv[1][0] == '-') { off = 1; ++argv; --argc; }
@@ -476,8 +619,7 @@ int main(int argc, char **argv)
         L[i].known = 1;
         LOG("layer %d: %s\n", i, L[i].last.on ? "IN USE" : "free");
     }
-    claim_next(disp, value); /* shows -- until the volume is found */
-    save_own(ownfile);
+    save_own(ownfile); /* a layer is claimed once the volume is known */
 
     for (; !stopping; ++tick) {
         t = time(0) - started;
@@ -487,7 +629,13 @@ int main(int argc, char **argv)
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = mobj = 0; was_lv = -1; moved = 0; }
+        if (vobj && value < 0) {
+            LOG("%5ld s the volume setting is gone, looking again\n", t);
+            vobj = mobj = 0; was_lv = -1; moved = 0; retry = 0;
+            visible = 0;
+            if (mine >= 0) LOG("%5ld s layer %d: off until found, rc=%d\n", t, mine, place());
+            shown = -1;
+        }
         m = mobj ? mute_at(mobj, &lv) : -1;
         if (m != was_m) { LOG("%5ld s sound state %d\n", t, m); was_m = m; }
         if (m >= 0 && lv != was_lv) {
@@ -496,13 +644,15 @@ int main(int argc, char **argv)
         }
         if (moved && m >= 0 && lv <= V_TOP) value = lv; /* the saved one misses the first press after mute */
         src = source_now();
-        if (value != shown || (m == 4) != muted || src != was_src) {
+        if (value >= 0 && (value != shown || (m == 4) != muted || src != was_src)) {
+            int first = shown < 0;
             if (src != was_src) LOG("%5ld s audio source %d\n", t, src);
             muted = m == 4;
             LOG("%5ld s volume %d%s\n", t, value, muted ? " muted" : "");
             shown = value;
             was_src = src;
-            if (value >= 0) show(value, tick, t); else redraw(value); /* losing the volume alone is no reason to show the bar */
+            show(value, tick, t);
+            if (mine < 0 && first) { claim_next(disp, shown); save_own(ownfile); }
         }
         hide_when_due(tick, t);
         if (tick % 2 == 0) watch_layers(disp, ownfile, shown, t);
