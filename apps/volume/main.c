@@ -180,7 +180,7 @@ struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
 static void *own, *surf[2], *ctx;
 static struct state was;
-static int mine = -1, again, raised, nl, W, H, front, home = -1;
+static int mine = -1, again, raised, nl, W, H, front, home = -1, visible = 1;
 static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
 
 static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
@@ -241,7 +241,7 @@ static int place(void)
     gf_layer_set_src_viewport(own, 0, 0, BW - 1, BH - 1);
     gf_layer_set_dst_viewport(own, RIGHT - BW + 1, BOTTOM - BH + 1, RIGHT, BOTTOM);
     gf_layer_set_blending(own, opaque);
-    gf_layer_enable(own);
+    if (visible) gf_layer_enable(own); else gf_layer_disable(own); /* off keeps the layer ours, just not shown */
     return gf_layer_update(own, 0);
 }
 
@@ -280,7 +280,7 @@ static int claim(void *disp, int n, int value)
     mine = n;
     paint(value);
     rc = place();
-    LOG("layer %d: on, rc=%d\n", n, rc);
+    LOG("layer %d: placed %s, rc=%d\n", n, visible ? "shown" : "hidden", rc);
     if (rc != 0) { gf_layer_disable(own); gf_layer_update(own, 0); drop(); return -1; }
     return 0;
 }
@@ -292,7 +292,7 @@ static void take_down(void) /* off, and back the way we found it */
     gf_layer_set_src_viewport(own, was.src[0], was.src[1], was.src[2], was.src[3]);
     gf_layer_set_dst_viewport(own, was.dst[0], was.dst[1], was.dst[2], was.dst[3]);
     rc = gf_layer_update(own, 0);
-    LOG("layer %d: off, rc=%d, switched on again %d times\n", mine, rc, again);
+    LOG("layer %d: off, rc=%d, put back %d times\n", mine, rc, again);
     drop();
 }
 
@@ -365,9 +365,9 @@ static void watch_layers(void *disp, const char *ownfile, int value, long t)
                 L[i].last = s;
                 claim_next(disp, value);
                 save_own(ownfile);
-            } else if (!s.on) {
+            } else if (s.on != visible) {
                 rc = place();
-                if (++again <= 60 || rc) LOG("%5ld s layer %d: was switched off, on again rc=%d\n", t, i, rc);
+                if (++again <= 60 || rc) LOG("%5ld s layer %d: was switched %s, put back rc=%d\n", t, i, s.on ? "on" : "off", rc);
             }
             continue;
         }
@@ -381,6 +381,39 @@ static void watch_layers(void *disp, const char *ownfile, int value, long t)
         if (rc < 0) { ++fails; LOG("%5ld s order failed\n", t); }
         if (rc > 0 && ++raised <= 60) LOG("%5ld s moved to the front again\n", t);
     }
+}
+
+/* ---------- showing and hiding ---------- */
+
+#define TICK_MS 50
+#define SHOW_MS 3000 /* the bar hides this long after the last change */
+
+static int hide_at = SHOW_MS / TICK_MS; /* the bar is up when the app starts */
+
+static int source_now(void) /* the audio source, -1 = unknown: wire it once srcfind has found where it is kept */
+{
+    return -1;
+}
+
+static void redraw(int v)
+{
+    if (mine >= 0) { paint(v); place(); }
+}
+
+static void show(int v, int tick, long t)
+{
+    hide_at = tick + SHOW_MS / TICK_MS;
+    if (!visible) LOG("%5ld s bar shown\n", t);
+    visible = 1;
+    redraw(v);
+}
+
+static void hide_when_due(int tick, long t)
+{
+    if (!visible || tick < hide_at) return;
+    visible = 0;
+    LOG("%5ld s bar hidden\n", t);
+    if (mine >= 0) place();
 }
 
 /* ---------- main ---------- */
@@ -410,7 +443,7 @@ int main(int argc, char **argv)
     void *dev = 0, *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     const char *ownfile;
-    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0;
+    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0, src, was_src = -1;
     long started = time(0), t;
 
     if (argc > 1 && argv[1][0] == '-') { off = 1; ++argv; --argc; }
@@ -462,15 +495,19 @@ int main(int argc, char **argv)
             was_lv = lv;
         }
         if (moved && m >= 0 && lv <= V_TOP) value = lv; /* the saved one misses the first press after mute */
-        if (value != shown || (m == 4) != muted) {
+        src = source_now();
+        if (value != shown || (m == 4) != muted || src != was_src) {
+            if (src != was_src) LOG("%5ld s audio source %d\n", t, src);
             muted = m == 4;
             LOG("%5ld s volume %d%s\n", t, value, muted ? " muted" : "");
             shown = value;
-            if (mine >= 0) { paint(shown); place(); }
+            was_src = src;
+            if (value >= 0) show(value, tick, t); else redraw(value); /* losing the volume alone is no reason to show the bar */
         }
+        hide_when_due(tick, t);
         if (tick % 2 == 0) watch_layers(disp, ownfile, shown, t);
-        if (tick % 6000 == 0) LOG("%5ld s running on layer %d, volume %d, raised %d, on again %d\n", t, mine, shown, raised, again);
-        usleep(50000);
+        if (tick % 6000 == 0) LOG("%5ld s running on layer %d, volume %d, raised %d, put back %d\n", t, mine, shown, raised, again);
+        usleep(TICK_MS * 1000);
     }
 
     if (mine >= 0) {
