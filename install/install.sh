@@ -1,9 +1,10 @@
 #!/bin/ksh
-# installs the apps on the stick to the hard disk and starts them at every boot of the iDrive
+# installs the apps on the stick to the hard disk and a small plugin that starts them at every boot of the iDrive
 # running it again with a newer release updates them and keeps settings and logs
 . "$APP/common.sh"
 TOOLS="start.sh vercheck"
 MARGIN_KB=1024
+FLASH_MARGIN_KB=128
 KNOWN=0
 OTHER=1
 
@@ -13,7 +14,8 @@ refuse() {
  exit 1
 }
 
-stop() {
+# not called stop, ksh has a built in alias of that name
+give_up() {
  log "STOPPED: $*"
  log "nothing starts at boot until install finishes: run install again or uninstall"
  exit 1
@@ -52,17 +54,16 @@ put() {
   return 0
  fi
  rm -f "$2.new"
- cp "$1" "$2.new" && cmp -s "$1" "$2.new" || { rm -f "$2.new"; stop "copy to $2 failed"; }
+ cp "$1" "$2.new" && cmp -s "$1" "$2.new" || { rm -f "$2.new"; give_up "copy to $2 failed"; }
  chmod "$3" "$2.new"
- mv -f "$2.new" "$2" && cmp -s "$1" "$2" || stop "replacing $2 failed"
+ mv -f "$2.new" "$2" && cmp -s "$1" "$2" || give_up "replacing $2 failed"
  flush
  log "copied: $2"
 }
 
 make_dir() {
  [ -d "$1" ] && return 0
- mkdir "$1" || stop "could not make $1"
- [ -n "$2" ] && echo "$1" >> "$2"
+ mkdir "$1" || give_up "could not make $1"
  flush
 }
 
@@ -74,7 +75,7 @@ check_stick() {
  if [ -f "$USB/APPS/uninstall/run.sh" ] && [ ! -f "$USB/APPS/uninstall/off" ]; then
   refuse "uninstall is turned on too, put its off file back first"
  fi
- for f in $TOOLS hook.sh; do
+ for f in $TOOLS $PLUGIN_FILES; do
   [ -f "$APP/$f" ] || refuse "APPS/install/$f is missing"
  done
  APPS=
@@ -90,7 +91,7 @@ check_stick() {
 }
 
 check_cic() {
- for d in "$R/mnt/hbdebug" "$R/mnt/hbdata/ext" "$R/mnt/HBpersistence"; do
+ for d in "$R/mnt/hbdebug" "$PLUGINS"; do
   [ -d "$d" ] || refuse "$d is missing"
  done
  "$APP/vercheck" "$R"/proc/[0-9]*
@@ -101,29 +102,23 @@ check_cic() {
  esac
 }
 
-check_hook() {
- prev=
- last=
- for w in $(ls -l "$SLOT_LINK" 2>/dev/null); do
-  prev=$last
-  last=$w
+# HmiMain only loads plugins while REMOTE_HMI is on in the coding
+check_remote_hmi() {
+ coding=$(codingtool get gHMI fREMOTE_HMI 2>&1)
+ case "$coding" in
+ *vNICHT_AKTIV*) refuse "REMOTE_HMI is off in the iDrive coding, the iDrive would not start the apps. Code REMOTE_HMI on first" ;;
+ *vAKTIV*) log "coding: REMOTE_HMI is on" ;;
+ *) refuse "could not read REMOTE_HMI from the coding" ;;
+ esac
+}
+
+check_plugin() {
+ plugin_is_ours || refuse "Plugins/CicTools holds a plugin that is not ours"
+ FLASH_WRITES=
+ for f in $PLUGIN_FILES; do
+  cmp -s "$APP/$f" "$PLUGIN/$f" 2>/dev/null || FLASH_WRITES="$FLASH_WRITES $f"
  done
- [ "$prev" = "->" ] && [ "$last" = "$SLOT_TARGET" ] || refuse "$SLOT_LINK does not link to $SLOT_TARGET"
- if [ -r "$R/etc/starter.cfg" ]; then
-  grep "/mnt/HBpersistence/START_CSA /mnt/EFS_RO/usr/bin/ChannelSocketAdapter" "$R/etc/starter.cfg" > /dev/null || refuse "the starter does not run the boot hook"
-  log "starter: runs the boot hook"
- else
-  log "starter: config not readable, check skipped"
- fi
- if slot_is_ours; then
-  log "boot hook: ours"
- elif [ -e "$SLOT" ]; then
-  refuse "$SLOT_TARGET belongs to something else"
- elif [ -f "$SWITCH" ]; then
-  refuse "START_CSA is already set by something else"
- else
-  log "boot hook: free"
- fi
+ if [ -n "$FLASH_WRITES" ]; then log "plugin: to write:$FLASH_WRITES"; else log "plugin: same"; fi
 }
 
 check_space() {
@@ -142,8 +137,15 @@ check_space() {
  free_kb "$R/mnt/hbdebug"
  [ "$FREE" -ge "$need" ] || refuse "hard disk needs $need KB, $FREE KB free"
  log "space: $need KB needed, $FREE KB free"
- free_kb "$R/mnt/hbdata"
- [ "$FREE" -ge "$MARGIN_KB" ] || refuse "data disk has only $FREE KB free"
+ [ -n "$FLASH_WRITES" ] || return 0
+ need=$FLASH_MARGIN_KB
+ for f in $FLASH_WRITES; do
+  size_kb "$APP/$f"
+  need=$((need + KB))
+ done
+ free_kb "$PLUGINS"
+ [ "$FREE" -ge "$need" ] || refuse "flash needs $need KB, $FREE KB free"
+ log "flash: $need KB needed, $FREE KB free"
 }
 
 copy_files() {
@@ -164,39 +166,38 @@ copy_files() {
    put "$f" "$BASE/apps/$n/${f##*/}" 755
   done
  done
- put "$APP/version" "$BASE/version" 644
 }
 
-install_hook() {
- make_dir "$R/mnt/hbdata/ext/usr" "$MADE_DIRS"
- make_dir "${SLOT%/*}" "$MADE_DIRS"
- put "$APP/hook.sh" "$SLOT" 755
+# the library first and the manifest last, HmiMain only looks at folders with a manifest
+install_plugin() {
+ [ -n "$FLASH_WRITES" ] || return 0
+ open_flash || give_up "could not open the flash for writing"
+ make_dir "$PLUGIN"
+ for f in $PLUGIN_FILES; do
+  put "$APP/$f" "$PLUGIN/$f" 555
+ done
+ close_flash
 }
 
+# the version is written last, it tells a finished install from one that stopped
 reset_guard() {
+ put "$APP/version" "$BASE/version" 644
  make_dir "$STATE"
  rm -f "$STATE/held" "$STATE/starting" "$STATE/retry"
  rm -f "$BASE/updating"
  flush
- [ -f "$BASE/updating" ] && stop "could not clear $BASE/updating"
+ [ -f "$BASE/updating" ] && give_up "could not clear $BASE/updating"
  log "start guard: reset"
-}
-
-set_switch() {
- [ -f "$SWITCH" ] || : > "$SWITCH"
- flush
- [ -f "$SWITCH" ] || stop "could not set $SWITCH"
- log "boot switch: set"
 }
 
 check_stick
 check_cic
-check_hook
+check_remote_hmi
+check_plugin
 check_space
 copy_files
-install_hook
+install_plugin
 reset_guard
-set_switch
 if [ -z "$OLD" ]; then
  log "INSTALLED $NEW: starts by itself at every start of the iDrive. Put the off file back in APPS/install"
 else

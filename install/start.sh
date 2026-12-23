@@ -1,5 +1,5 @@
 #!/bin/ksh
-# starts the installed apps at boot once the iDrive is up
+# the plugin runs this while the iDrive starts, it starts the installed apps once the iDrive has settled
 # a start counts as finished after GOOD_AFTER seconds with the iDrive still up and no new crash report
 # one start that did not finish is tried once more, a second one or a crash report holds the apps off until install runs again
 PATH=$PATH:/proc/boot:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/opt/bin
@@ -11,7 +11,7 @@ LOG=$BASE/boot.txt
 CORES=$R/mnt/hbdebug/core
 STICK_OFF=$R/fs/usb0/cic-tools-off
 HMI_WAIT=${HMI_WAIT:-120}
-SETTLE=${SETTLE:-10}
+SETTLE=${SETTLE:-30}
 GOOD_AFTER=${GOOD_AFTER:-60}
 POLL=5
 LOG_MAX=32768

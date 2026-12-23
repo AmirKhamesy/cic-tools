@@ -1,0 +1,12 @@
+#!/bin/sh
+# builds the HMI plugin for the Mac with the CIC's calls faked and checks what it does
+set -u
+cd "$(dirname "$0")"
+W=$1/pt
+mkdir -p "$W"
+clang -g -fsanitize=address,undefined -Wall -Wno-unused-parameter -o "$W/plugin_test" plugin_test.c || exit 1
+FAILS=0
+for c in layout start no-script no-null; do
+ ASAN_OPTIONS=detect_leaks=0 "$W/plugin_test" $c || FAILS=$((FAILS + 1))
+done
+[ $FAILS = 0 ]

@@ -14,11 +14,12 @@ for a in apps/*/; do
 done
 # install and uninstall, both off until the owner deletes their off file
 ./build/build.sh vercheck
+./build/build.sh plugin
 I=$D/APPS/install
 U=$D/APPS/uninstall
 mkdir -p "$I" "$U"
 cp install/install.sh "$I/run.sh"
-cp install/common.sh install/start.sh install/hook.sh out/vercheck/vercheck "$I/"
+cp install/common.sh install/start.sh install/CicTools.manifest out/vercheck/vercheck out/plugin/CicTools.so "$I/"
 echo "$V" > "$I/version"
 cp install/uninstall.sh "$U/run.sh"
 cp install/common.sh "$U/"

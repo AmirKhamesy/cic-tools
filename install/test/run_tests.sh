@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 SRC=$PWD
 W=$(mktemp -d /tmp/cit.XXXX)
 FAILS=0
-[ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT
+[ -n "${KEEP:-}" ] || trap 'chmod -R u+w "$W"; rm -rf "$W"' EXIT
 
 ok() {
  if "$@" > /dev/null 2>&1; then echo "ok   $NAME"; else echo "FAIL $NAME"; FAILS=$((FAILS + 1)); fi
@@ -23,6 +23,7 @@ booted() {
  grep -q "$1" "$BASE/boot.txt"
 }
 
+# stand-ins for the CIC's pidin, df, codingtool and mount, and a cp that can be made to fail
 fake_tools() {
  mkdir -p "$W/bin"
  cat > "$W/bin/pidin" <<'EOF'
@@ -33,9 +34,33 @@ exit 0
 EOF
  cat > "$W/bin/df" <<'EOF'
 #!/bin/sh
-echo "/dev/hd0t77.5  168632  19526  ${FAKE_FREE_KB:-149106}  12%  /mnt/hbdebug/"
+case "$*" in
+*EFS_RO*) echo "/dev/fs0p3  32512  31506  ${FAKE_FLASH_KB:-1005}  97%  /mnt/EFS_RO" ;;
+*) echo "/dev/hd0t77.5  168632  19526  ${FAKE_FREE_KB:-149106}  12%  /mnt/hbdebug/" ;;
+esac
 EOF
- chmod 755 "$W/bin/pidin" "$W/bin/df"
+ cat > "$W/bin/codingtool" <<'EOF'
+#!/bin/sh
+[ "$*" = "get gHMI fREMOTE_HMI" ] || exit 1
+echo "codingtool set  gHMI fREMOTE_HMI ${FAKE_REMOTE_HMI:-vAKTIV} # 0x1"
+EOF
+ # read only flash = no write permission anywhere in the fake EFS_RO
+ cat > "$W/bin/mount" <<'EOF'
+#!/bin/sh
+F=$CICTOOLS_ROOT/mnt/EFS_RO
+case "$*" in
+"-uw /mnt/EFS_RO" | "-u -w /dev/fs0p3 /mnt/EFS_RO") [ -n "${FAKE_RW_FAILS:-}" ] && exit 1; chmod -R u+w "$F"; echo rw > "$CICTOOLS_ROOT/flash" ;;
+"-ur /mnt/EFS_RO" | "-u -r /dev/fs0p3 /mnt/EFS_RO") chmod -R a-w "$F"; echo ro > "$CICTOOLS_ROOT/flash" ;;
+*) exit 1 ;;
+esac
+echo "$*" >> "$CICTOOLS_ROOT/mount.log"
+EOF
+ cat > "$W/bin/cp" <<'EOF'
+#!/bin/sh
+case "$*" in *"${FAKE_CP_FAILS:-no such file}"*) exit 1 ;; esac
+exec /bin/cp "$@"
+EOF
+ chmod 755 "$W/bin"/*
 }
 
 # a stick laid out like a release, with a fake version check and a fake app
@@ -43,7 +68,8 @@ make_stick() {
  A=$STICK/APPS
  mkdir -p "$A/install" "$A/uninstall" "$A/volume"
  cp install.sh "$A/install/run.sh"
- cp common.sh start.sh hook.sh "$A/install/"
+ cp common.sh start.sh CicTools.manifest "$A/install/"
+ echo "plugin $2" > "$A/install/CicTools.so"
  cp uninstall.sh "$A/uninstall/run.sh"
  cp common.sh "$A/uninstall/"
  echo "$1" > "$A/install/version"
@@ -64,32 +90,60 @@ EOF
  : > "$A/uninstall/off"
 }
 
+# BMW's plugins and, with $1, another project's plugin in the read only flash
 new_cic() {
- rm -rf "$W/root"
+ [ -d "$W/root" ] && chmod -R u+w "$W/root" && rm -rf "$W/root"
  ROOT=$W/root
  STICK=$ROOT/fs/usb0
  BASE=$ROOT/mnt/hbdebug/cic-tools
- SLOT=$ROOT/mnt/hbdata/ext/usr/bin/ChannelSocketAdapter
- SWITCH=$ROOT/mnt/HBpersistence/START_CSA
- mkdir -p "$ROOT/mnt/hbdebug/core" "$ROOT/mnt/hbdata/ext/fonts" "$ROOT/mnt/HBpersistence" "$ROOT/mnt/EFS_RO/usr/bin" "$ROOT/etc" "$ROOT/proc" "$STICK"
- ln -s /mnt/hbdata/ext/usr/bin/ChannelSocketAdapter "$ROOT/mnt/EFS_RO/usr/bin/ChannelSocketAdapter"
- echo "<Args>-f /mnt/HBpersistence/START_CSA /mnt/EFS_RO/usr/bin/ChannelSocketAdapter 3</Args>" > "$ROOT/etc/starter.cfg"
+ PLUGINS=$ROOT/mnt/EFS_RO/Hmi/data/ro/Plugins
+ PLUGIN=$PLUGINS/CicTools
+ mkdir -p "$ROOT/mnt/hbdebug/core" "$ROOT/proc" "$STICK" "$PLUGINS/PIM" "$PLUGINS/A4AApp"
+ echo "<plugin><name>PIM</name></plugin>" > "$PLUGINS/PIM/PIM.manifest"
+ echo "<plugin><name>A4AApp</name></plugin>" > "$PLUGINS/A4AApp/A4AApp.manifest"
+ [ -n "${1:-}" ] && add_other_plugin
+ echo ro > "$ROOT/flash"
+ chmod -R a-w "$ROOT/mnt/EFS_RO"
  : > "$ROOT/hmi-up"
- make_stick 0.1.0
+ make_stick 0.1.0 1
 }
 
+add_other_plugin() {
+ mkdir -p "$PLUGINS/Other" "$ROOT/mnt/hbdebug/other"
+ echo "<plugin><name>OtherPlugin</name></plugin>" > "$PLUGINS/Other/OtherPlugin.manifest"
+ echo "other library" > "$PLUGINS/Other/OtherPlugin.so"
+ echo "other menu" > "$PLUGINS/Other/OtherPlugin.xml"
+ echo "other settings" > "$ROOT/mnt/hbdebug/other/settings"
+}
+
+# another project installs its plugin the same way: open the flash, write, close it
+other_project_installs() {
+ chmod -R u+w "$ROOT/mnt/EFS_RO"
+ add_other_plugin
+ chmod -R a-w "$ROOT/mnt/EFS_RO"
+}
+
+other_files() {
+ (cd "$ROOT/mnt" && find EFS_RO hbdebug/other -type f ! -path "*CicTools*" -exec cksum {} + | sort)
+}
+
+# run_app NAME [FAKE_SETTING=VALUE...]
 run_app() {
- rm -f "$STICK/APPS/$1/off"
- (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" USB="$STICK" APP="$STICK/APPS/$1" $SH "$STICK/APPS/$1/run.sh") > /dev/null 2>&1
+ a=$1
+ shift
+ rm -f "$STICK/APPS/$a/off"
+ (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" USB="$STICK" APP="$STICK/APPS/$a" "$@" $SH "$STICK/APPS/$a/run.sh") > /dev/null 2>&1
  RC=$?
- : > "$STICK/APPS/$1/off"
+ : > "$STICK/APPS/$a/off"
+ [ "$(cat "$ROOT/flash")" = ro ] || FLASH_LEFT_OPEN="$FLASH_LEFT_OPEN $a"
  return $RC
 }
 
-# what the CIC does at boot: if-test -f START_CSA, then runs the hook
+# what HmiMain does at boot with REMOTE_HMI on: load each plugin folder with a manifest, ours runs start.sh
+# boot [FAKE_SETTING=VALUE...]
 boot() {
- [ -f "$SWITCH" ] || return 0
- (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" HMI_WAIT=0 SETTLE=0 GOOD_AFTER=0 /bin/ksh "$SLOT" 3) > /dev/null 2>&1
+ [ -f "$PLUGIN/CicTools.manifest" ] && [ -f "$PLUGIN/CicTools.so" ] && [ -f "$BASE/start.sh" ] || return 0
+ (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" HMI_WAIT=0 SETTLE=0 GOOD_AFTER=0 "$@" /bin/ksh "$BASE/start.sh") > /dev/null 2>&1
  return 0
 }
 
@@ -97,65 +151,77 @@ starts() {
  [ -f "$BASE/apps/volume/ran" ] && wc -l < "$BASE/apps/volume/ran" | tr -d ' ' || echo 0
 }
 
-nothing_of_ours() {
- [ ! -e "$BASE" ] && [ ! -e "$SLOT" ] && [ ! -e "$SLOT.new" ] && [ ! -e "$SWITCH" ]
+nothing_installed() {
+ [ ! -e "$BASE" ] && [ ! -e "$PLUGIN" ]
 }
 
-nothing_installed() {
- nothing_of_ours && [ ! -e "$ROOT/mnt/hbdata/ext/usr" ]
+flash_untouched() {
+ [ ! -f "$ROOT/mount.log" ]
 }
 
 suite() {
  echo "== $SH"
+ FLASH_LEFT_OPEN=
 
  new_cic
  NAME="refuses another software version"
- FAKE_VERSION=1 run_app install
+ run_app install FAKE_VERSION=1
  ok logged "REFUSED: another software version"
  NAME="  and changes nothing"
  ok nothing_installed
 
  new_cic
  NAME="refuses when the main program is not found"
- FAKE_VERSION=2 run_app install
+ run_app install FAKE_VERSION=2
  ok logged "REFUSED: BMW's main program not found"
 
  new_cic
- NAME="refuses low space"
- FAKE_FREE_KB=500 run_app install
+ NAME="refuses when REMOTE_HMI is off"
+ run_app install FAKE_REMOTE_HMI=vNICHT_AKTIV
+ ok logged "REFUSED: REMOTE_HMI is off"
+ NAME="  and changes nothing"
+ ok sh -c "[ ! -e '$BASE' ] && [ ! -e '$PLUGIN' ] && [ ! -f '$ROOT/mount.log' ]"
+
+ new_cic
+ NAME="refuses when REMOTE_HMI cannot be read"
+ run_app install FAKE_REMOTE_HMI=garbled
+ ok logged "REFUSED: could not read REMOTE_HMI"
+ ok nothing_installed
+
+ new_cic
+ chmod u+w "$ROOT/mnt/EFS_RO/Hmi/data/ro"
+ chmod -R u+w "$PLUGINS" && rm -rf "$PLUGINS"
+ NAME="refuses without a plugin folder"
+ run_app install
+ ok logged "REFUSED: .*Plugins is missing"
+ ok nothing_installed
+
+ new_cic
+ NAME="refuses low hard disk space"
+ run_app install FAKE_FREE_KB=500
  ok logged "REFUSED: hard disk needs"
- NAME="  and changes nothing"
  ok nothing_installed
 
  new_cic
- rm "$ROOT/mnt/EFS_RO/usr/bin/ChannelSocketAdapter"
- ln -s /mnt/somewhere/else "$ROOT/mnt/EFS_RO/usr/bin/ChannelSocketAdapter"
- NAME="refuses when the CIC's hook links elsewhere"
- run_app install
- ok logged "REFUSED: .* does not link to"
+ NAME="refuses low flash space"
+ run_app install FAKE_FLASH_KB=100
+ ok logged "REFUSED: flash needs"
  NAME="  and changes nothing"
  ok nothing_installed
+ ok flash_untouched
 
  new_cic
- echo "<Args>other</Args>" > "$ROOT/etc/starter.cfg"
- NAME="refuses when the starter does not run the hook"
+ chmod -R u+w "$PLUGINS"
+ mkdir "$PLUGIN"
+ echo "<plugin><name>Someone</name></plugin>" > "$PLUGIN/CicTools.manifest"
+ chmod -R a-w "$PLUGINS"
+ NAME="refuses when Plugins/CicTools is someone else's"
  run_app install
- ok logged "REFUSED: the starter does not run the boot hook"
-
- new_cic
- mkdir -p "${SLOT%/*}"
- echo "someone else" > "$SLOT"
- NAME="refuses when the hook slot holds something else"
- run_app install
- ok logged "REFUSED: .* belongs to something else"
- NAME="  and leaves it alone"
- ok grep -q "someone else" "$SLOT"
-
- new_cic
- : > "$SWITCH"
- NAME="refuses when START_CSA is set by something else"
- run_app install
- ok logged "REFUSED: START_CSA is already set"
+ ok logged "REFUSED: Plugins/CicTools holds a plugin that is not ours"
+ NAME="  and uninstall leaves it alone"
+ run_app uninstall
+ ok grep -q Someone "$PLUGIN/CicTools.manifest"
+ ok logged "plugin: left alone"
 
  new_cic
  rm "$STICK/APPS/uninstall/off"
@@ -165,13 +231,39 @@ suite() {
  : > "$STICK/APPS/uninstall/off"
 
  new_cic
+ rm "$STICK/APPS/install/CicTools.so"
+ NAME="refuses without the plugin on the stick"
+ run_app install
+ ok logged "REFUSED: APPS/install/CicTools.so is missing"
+
+ new_cic
+ NAME="flash that does not open stops the install"
+ run_app install FAKE_RW_FAILS=1
+ ok logged "STOPPED: could not open the flash"
+ NAME="  no plugin, nothing starts"
+ ok sh -c "[ ! -e '$PLUGIN' ] && [ -f '$BASE/updating' ]"
+
+ new_cic
+ NAME="a failed flash write stops the install"
+ run_app install FAKE_CP_FAILS=CicTools.manifest
+ ok logged "STOPPED: copy to .*CicTools.manifest failed"
+ NAME="  no manifest so HmiMain skips the folder, and nothing starts"
+ ok sh -c "[ ! -e '$PLUGIN/CicTools.manifest' ] && [ ! -e '$PLUGIN/CicTools.manifest.new' ] && [ -f '$BASE/updating' ]"
+ NAME="  install again finishes it"
+ run_app install
+ ok logged "INSTALLED 0.1.0"
+ ok cmp "$STICK/APPS/install/CicTools.manifest" "$PLUGIN/CicTools.manifest"
+
+ new_cic
  NAME="fresh install"
  ok run_app install
  ok logged "INSTALLED 0.1.0"
- NAME="  hook in place"
- ok cmp "$STICK/APPS/install/hook.sh" "$SLOT"
- NAME="  switch set last"
- ok test -f "$SWITCH"
+ NAME="  plugin in its own folder"
+ ok sh -c "cmp '$STICK/APPS/install/CicTools.so' '$PLUGIN/CicTools.so' && cmp '$STICK/APPS/install/CicTools.manifest' '$PLUGIN/CicTools.manifest'"
+ NAME="  plugin files read only"
+ ok sh -c "ls -l '$PLUGIN/CicTools.so' | grep -q '^-r-xr-xr-x'"
+ NAME="  flash opened once and closed again"
+ ok sh -c "[ \"\$(cat '$ROOT/mount.log')\" = \"\$(printf -- '-uw /mnt/EFS_RO\n-ur /mnt/EFS_RO')\" ]"
  NAME="  app and tools on the hard disk"
  ok sh -c "cmp '$STICK/APPS/volume/volume' '$BASE/apps/volume/volume' && cmp '$STICK/APPS/volume/guard.sh' '$BASE/apps/volume/guard.sh' && test -x '$BASE/start.sh' && test -x '$BASE/vercheck'"
  NAME="  apps that are off on the stick are left out"
@@ -180,6 +272,8 @@ suite() {
  ok grep -qx "0.1.0" "$BASE/version"
  NAME="  no leftovers"
  no sh -c "ls -R '$ROOT/mnt' | grep -q '\.new$\|updating'"
+ NAME="  BMW's plugins untouched"
+ ok sh -c "grep -q PIM '$PLUGINS/PIM/PIM.manifest' && grep -q A4AApp '$PLUGINS/A4AApp/A4AApp.manifest'"
  NAME="  stick off files back"
  ok test -f "$STICK/APPS/install/off"
 
@@ -215,9 +309,12 @@ suite() {
  ok test "$(starts)" = 2
  ok booted "held off after starts that did not finish"
 
- NAME="install again resets the guard"
+ NAME="install again resets the guard without opening the flash"
+ rm -f "$ROOT/mount.log"
  run_app install
  ok test ! -f "$BASE/state/held"
+ ok logged "plugin: same"
+ ok flash_untouched
  boot
  ok test "$(starts)" = 3
 
@@ -230,14 +327,14 @@ suite() {
  run_app install
 
  NAME="the iDrive going down after the start counts as a start that did not finish"
- CRASH_HMI=1 boot
+ boot CRASH_HMI=1
  ok booted "the iDrive went down after the start"
  ok test -f "$BASE/state/starting"
  : > "$ROOT/hmi-up"
  boot
  ok booted "the last start did not finish, trying once more"
  NAME="a crash report after the start holds them off"
- CRASH_CORE=1 boot
+ boot CRASH_CORE=1
  ok booted "held off: the iDrive wrote a crash report after the start"
  run_app install
 
@@ -257,7 +354,7 @@ suite() {
  rm "$STICK/cic-tools-off"
 
  NAME="unknown software at boot starts nothing"
- FAKE_VERSION=1 boot
+ boot FAKE_VERSION=1
  ok booted "software not known"
  ok test "$(starts)" = "$n"
 
@@ -268,33 +365,36 @@ suite() {
  ok test "$(starts)" = "$n"
  rm "$BASE/updating"
 
- NAME="hook without the start script does nothing"
- mv "$BASE/start.sh" "$W/start.sh"
- boot
- ok test "$(starts)" = "$n"
- mv "$W/start.sh" "$BASE/start.sh"
-
- NAME="update to a newer release"
+ NAME="update to a newer release with the same plugin"
  : > "$BASE/apps/volume/off"
  echo "kept" > "$BASE/apps/volume/log-start.txt"
- make_stick 0.2.0
+ rm -f "$ROOT/mount.log"
+ make_stick 0.2.0 1
  run_app install
  ok logged "UPDATED 0.1.0 to 0.2.0"
- NAME="  new files in place"
- ok sh -c "grep -q 'binary 0.2.0' '$BASE/apps/volume/volume' && grep -qx 0.2.0 '$BASE/version' && cmp '$STICK/APPS/install/hook.sh' '$SLOT'"
+ NAME="  new files in place, flash not opened"
+ ok sh -c "grep -q 'binary 0.2.0' '$BASE/apps/volume/volume' && grep -qx 0.2.0 '$BASE/version'"
+ ok flash_untouched
  NAME="  settings and logs kept"
  ok sh -c "test -f '$BASE/apps/volume/off' && grep -q kept '$BASE/apps/volume/log-start.txt' && test -f '$BASE/boot.txt'"
  NAME="  boot log copied to the stick"
  ok test -f "$STICK/APPS/install/boot.txt"
  rm "$BASE/apps/volume/off"
 
+ NAME="update with a new plugin writes only the plugin library"
+ make_stick 0.3.0 2
+ run_app install
+ ok logged "UPDATED 0.2.0 to 0.3.0"
+ ok logged "plugin: to write: CicTools.so$"
+ ok grep -q "plugin 2" "$PLUGIN/CicTools.so"
+
  NAME="uninstall"
  ok run_app uninstall
  ok logged "UNINSTALLED"
  NAME="  removes everything it made"
  ok nothing_installed
- NAME="  keeps the CIC's own files"
- ok sh -c "test -L '$ROOT/mnt/EFS_RO/usr/bin/ChannelSocketAdapter' && test -d '$ROOT/mnt/hbdata/ext/fonts' && test -d '$ROOT/mnt/hbdebug/core'"
+ NAME="  keeps BMW's plugins and the plugin folder"
+ ok sh -c "test -f '$PLUGINS/PIM/PIM.manifest' && test -d '$PLUGINS' && test -d '$ROOT/mnt/hbdebug/core'"
  NAME="  saves the logs to the stick"
  ok test -f "$STICK/APPS/uninstall/saved/boot.txt"
  NAME="boot after uninstall does nothing"
@@ -303,37 +403,69 @@ suite() {
 
  NAME="uninstall when nothing is installed"
  ok run_app uninstall
+ ok logged "plugin: not there"
 
  new_cic
- mkdir -p "$BASE/apps/volume" "${SLOT%/*}"
- echo "half" > "$BASE/apps/volume/volume.new"
- echo "half" > "$SLOT.new"
- printf '%s\n%s\n' "$ROOT/mnt/hbdata/ext/usr" "$ROOT/mnt/hbdata/ext/usr/bin" > "$BASE/made-dirs"
+ run_app install
+ NAME="uninstall with a flash that does not open"
+ run_app uninstall FAKE_RW_FAILS=1
+ ok logged "UNINSTALL NOT COMPLETE"
+ NAME="  hard disk files gone so the plugin has nothing to start"
+ ok sh -c "[ ! -e '$BASE' ] && [ -f '$PLUGIN/CicTools.manifest' ]"
+ NAME="  running it again finishes it"
+ run_app uninstall
+ ok logged "UNINSTALLED"
+ ok nothing_installed
+
+ new_cic
+ chmod -R u+w "$PLUGINS"
+ mkdir -p "$PLUGIN" "$BASE/apps/volume"
+ echo half > "$PLUGIN/CicTools.so"
+ echo half > "$PLUGIN/CicTools.manifest.new"
+ echo half > "$BASE/apps/volume/volume.new"
+ chmod -R a-w "$PLUGINS"
  NAME="uninstall of a half install"
  ok run_app uninstall
  ok nothing_installed
 
- new_cic
- run_app install
- echo "# older hook" >> "$SLOT"
- rm -rf "$BASE"
- NAME="uninstall with the hard disk files gone"
+ new_cic other
+ before=$(other_files)
+ NAME="with another project's plugin: install"
+ ok run_app install
+ ok logged "INSTALLED 0.1.0"
+ boot
+ ok test "$(starts)" = 1
+ NAME="  update"
+ make_stick 0.2.0 2
+ ok run_app install
+ NAME="  uninstall"
  ok run_app uninstall
- ok nothing_of_ours
+ ok nothing_installed
+ NAME="  its files untouched"
+ ok test "$before" = "$(other_files)"
 
  new_cic
- mkdir -p "${SLOT%/*}"
- echo "someone else" > "$SLOT"
- : > "$SWITCH"
- NAME="uninstall leaves another hook and its switch alone"
+ NAME="the other project installed after ours"
+ run_app install
+ other_project_installs
+ before=$(other_files)
+ make_stick 0.2.0 2
+ ok run_app install
  ok run_app uninstall
- ok sh -c "grep -q 'someone else' '$SLOT' && test -f '$SWITCH'"
+ ok nothing_installed
+ NAME="  its files untouched"
+ ok test "$before" = "$(other_files)"
+
+ NAME="flash read only again after every run"
+ ok test -z "$FLASH_LEFT_OPEN"
 }
 
 fake_tools
 for SH in /bin/ksh /bin/dash; do
  suite
 done
+echo "== plugin"
+sh test/plugin_test.sh "$W" || FAILS=$((FAILS + 1))
 echo "== vercheck"
 sh test/vercheck_test.sh "$W" || FAILS=$((FAILS + 1))
 [ $FAILS = 0 ] && echo "all passed" || echo "$FAILS failed"

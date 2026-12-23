@@ -1,5 +1,5 @@
 #!/bin/ksh
-# removes everything install put on the CIC: the boot switch first, then the boot hook, then the hard disk files
+# removes everything install put on the CIC: the plugin first, then the hard disk files
 # works on a half install too and never needs the installed files
 . "$APP/common.sh"
 SAVED=$APP/saved
@@ -32,44 +32,31 @@ save_logs() {
  log "logs saved to APPS/uninstall/saved"
 }
 
-remove_switch() {
- if [ ! -f "$SWITCH" ]; then
-  log "boot switch: not set"
- elif [ -e "$SLOT" ] && ! slot_is_ours; then
-  log "boot switch: left alone, the boot hook belongs to something else"
- else
-  rm -f "$SWITCH"
-  flush
-  if [ -f "$SWITCH" ]; then left "$SWITCH"; else log "boot switch: removed, nothing starts at boot any more"; fi
+# the manifest first so HmiMain stops loading the folder, then our other files, the folder only when empty
+remove_plugin() {
+ if [ ! -d "$PLUGIN" ]; then
+  log "plugin: not there"
+  return 0
  fi
-}
-
-remove_hook() {
- rm -f "$SLOT.new"
- if [ ! -e "$SLOT" ]; then
-  log "boot hook: not there"
- elif slot_is_ours; then
-  rm -f "$SLOT"
-  flush
-  if [ -e "$SLOT" ]; then left "$SLOT"; else log "boot hook: removed"; fi
- else
-  log "boot hook: left alone, not ours"
+ if ! plugin_is_ours; then
+  log "plugin: left alone, Plugins/CicTools is not ours"
+  return 0
  fi
-}
-
-# folders install made for the hook, deepest first, only when empty
-remove_made_dirs() {
- [ -f "$MADE_DIRS" ] || return 0
- rev=
- while read d; do
-  rev="$d $rev"
- done < "$MADE_DIRS"
- for d in $rev; do
-  case "$d" in "$R"/mnt/hbdata/ext/*) ;; *) log "folder skipped: $d"; continue ;; esac
-  [ -d "$d" ] || continue
-  if is_empty "$d"; then rm -R "$d"; log "folder removed: $d"; else log "folder kept, not empty: $d"; fi
+ open_flash || { close_flash; left "$PLUGIN"; return 0; }
+ rm -f "$MANIFEST"
+ for f in "$PLUGIN"/CicTools.*; do
+  [ -e "$f" ] && rm -f "$f"
  done
- flush
+ is_empty "$PLUGIN" && rm -R "$PLUGIN"
+ close_flash
+ if [ -e "$MANIFEST" ]; then
+  left "$MANIFEST"
+ elif [ -d "$PLUGIN" ]; then
+  ls -l "$PLUGIN" >> "$LOG" 2>&1
+  log "plugin: removed, its folder kept because it holds other files"
+ else
+  log "plugin: removed, nothing starts at boot any more"
+ fi
 }
 
 remove_base() {
@@ -90,9 +77,7 @@ remove_base() {
 
 log "== uninstall"
 save_logs
-remove_switch
-remove_hook
-remove_made_dirs
+remove_plugin
 remove_base
 if [ -z "$LEFT" ]; then
  log "UNINSTALLED: nothing of cic-tools is left on the CIC, a bar running now stays until the iDrive turns off"

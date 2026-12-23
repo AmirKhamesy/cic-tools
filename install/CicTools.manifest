@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<plugin>
+    <name>CicTools</name>
+    <type>App</type>
+    <file>/usr/Hmi/data/ro/Plugins/CicTools/CicTools.so</file>
+    <config>
+        <autoStart>true</autoStart>
+        <dependencies>
+            <pluginAppConnector>
+                <type>MOST</type>
+                <id>113</id>
+            </pluginAppConnector>
+        </dependencies>
+        <parameters>
+            <DescFile>/usr/Hmi/data/ro/Plugins/CicTools/no-menu</DescFile>
+        </parameters>
+    </config>
+</plugin>
