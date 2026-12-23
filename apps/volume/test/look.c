@@ -69,7 +69,7 @@ static int filled(void) /* pixels fully in the fill, along its middle row */
 static int fills(int v, int m) /* the fill is as long as the volume says */
 {
     show(v, m);
-    return filled() == (v > 0 ? FILL_W * v / V_TOP : 0);
+    return filled() == FILL_W * v / V_TOP;
 }
 
 static double light(unsigned c) /* relative luminance, as WCAG counts it */
@@ -121,14 +121,13 @@ int main(int argc, char **argv)
     char what[128];
     W = 1280;
     H = 480;
-    if (claim(0, 7, -1) != 0) return 1;
+    if (claim(0, 7, 0) != 0) return 1;
     if (argc > 1) {
         save(argv[1], "volume-0", 0, 0);
         save(argv[1], "volume-1", 1, 0);
         save(argv[1], "volume-18", 18, 0);
         save(argv[1], "volume-62", 62, 0);
         save(argv[1], "volume-18-muted", 18, 1);
-        save(argv[1], "volume-unknown", -1, 0);
         save_screen(argv[1], "screen", MENU_TOP, MENU_BOTTOM);
         save_screen(argv[1], "screen-camera", CAMERA_TOP, CAMERA_BOTTOM);
         drop();
@@ -141,8 +140,6 @@ int main(int argc, char **argv)
     ok &= check(fills(62, 0) && filled() == FILL_W, "volume 62 fills the whole track");
     ok &= check(fills(18, 1) && fill_at(1) == MUTED_TOP, "muted keeps the length, greyed");
     ok &= check(wave && !cross && blank(WAVE_SPOT_X, WAVE_SPOT_Y) && !blank(CROSS_X + arm, MID + arm), "icon shows waves when on, a cross when muted");
-    show(-1, 0);
-    ok &= check(filled() == 0 && pixel(WELL_X + WELL_W / 2, WELL_Y + WELL_H / 2) == TRACK_UNKNOWN, "unknown volume shows a dim empty track");
     sprintf(what, "fill against the track %.1f, muted %.1f (3 needed)", fill_contrast(0), fill_contrast(1));
     ok &= check(fill_contrast(0) >= 3 && fill_contrast(1) >= 3, what);
     sprintf(what, "icon against the panel %.1f, muted %.1f (4.5 needed)", icon_contrast(INK), icon_contrast(INK_MUTED));

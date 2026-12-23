@@ -196,7 +196,6 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 #define FRAME 0x0d0e10u
 #define BEVEL 0x8c8e93u /* light inner edge along the top */
 #define TRACK 0x141518u
-#define TRACK_UNKNOWN 0x202125u
 #define LIP 0x6c6e73u /* light edge under the well, so it looks sunken */
 #define FILL_EDGE 0xffc985u /* CIC amber, lighter on the top edge like its selection outline */
 #define FILL_TOP 0xf39b3fu
@@ -322,13 +321,12 @@ static void draw_panel(void)
 
 static void draw_track(int v) /* the fill ends smoothly between two pixels */
 {
-    unsigned track = v < 0 ? TRACK_UNKNOWN : TRACK;
-    int end = v > 0 ? FILL_W * Q * v / V_TOP : 0, full = end / Q, part = end % Q, y;
+    int end = FILL_W * Q * v / V_TOP, full = end / Q, part = end % Q, y;
     color(LIP); box(WELL_X, WELL_Y + WELL_H, WELL_W, 1);
-    color(track); box(WELL_X, WELL_Y, WELL_W, WELL_H);
+    color(TRACK); box(WELL_X, WELL_Y, WELL_W, WELL_H);
     for (y = 0; y < FILL_H; ++y) {
         color(fill_at(y)); box(FILL_X, FILL_Y + y, full, 1);
-        if (part) { color(mix(track, fill_at(y), part, Q)); box(FILL_X + full, FILL_Y + y, 1, 1); }
+        if (part) { color(mix(TRACK, fill_at(y), part, Q)); box(FILL_X + full, FILL_Y + y, 1, 1); }
     }
 }
 
@@ -384,6 +382,12 @@ static int place(void)
     return gf_layer_update(own, 0);
 }
 
+static int switch_off(void) /* keeps the layer, shows nothing */
+{
+    gf_layer_disable(own);
+    return gf_layer_update(own, 0);
+}
+
 static void drop(void) /* free our things; the layer itself is off or somebody else's by now */
 {
     if (ctx) gf_context_free(ctx);
@@ -420,7 +424,7 @@ static int claim(void *disp, int n, int value)
     paint(value);
     rc = place();
     LOG("layer %d: on, rc=%d\n", n, rc);
-    if (rc != 0) { gf_layer_disable(own); gf_layer_update(own, 0); drop(); return -1; }
+    if (rc != 0) { switch_off(); drop(); return -1; }
     return 0;
 }
 
@@ -490,7 +494,7 @@ static void claim_next(void *disp, int value) /* first free layer that works, mo
     LOG("no free layer left\n");
 }
 
-static void watch_layers(void *disp, const char *ownfile, int value, long t)
+static void watch_layers(void *disp, const char *ownfile, int value, long t) /* value -1 = unknown, keep ours off */
 {
     static int fails;
     int i, rc;
@@ -502,9 +506,9 @@ static void watch_layers(void *disp, const char *ownfile, int value, long t)
                 LOG("%5ld s layer %d: somebody else uses it now, letting go\n", t, i);
                 drop();
                 L[i].last = s;
-                claim_next(disp, value);
+                if (value >= 0) claim_next(disp, value);
                 save_own(ownfile);
-            } else if (!s.on) {
+            } else if (!s.on && value >= 0) {
                 rc = place();
                 if (++again <= 60 || rc) LOG("%5ld s layer %d: was switched off, on again rc=%d\n", t, i, rc);
             }
@@ -549,7 +553,7 @@ int main(int argc, char **argv)
     void *dev = 0, *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     const char *ownfile;
-    int rc, i, off = 0, tick = 0, value = -1, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0;
+    int rc, i, off = 0, tick = 0, value, shown = -1, retry = 0, tries = 0, m, was_m = -2, lv = -1, was_lv = -1, moved = 0;
     long started = time(0), t;
 
     if (argc > 1 && argv[1][0] == '-') { off = 1; ++argv; --argc; }
@@ -582,8 +586,7 @@ int main(int argc, char **argv)
         L[i].known = 1;
         LOG("layer %d: %s\n", i, L[i].last.on ? "IN USE" : "free");
     }
-    claim_next(disp, value); /* shows -- until the volume is found */
-    save_own(ownfile);
+    save_own(ownfile); /* a layer is claimed once the volume is known */
 
     for (; !stopping; ++tick) {
         t = time(0) - started;
@@ -593,7 +596,12 @@ int main(int argc, char **argv)
             retry = 200; /* not found: again in about 10 s */
         }
         value = vobj ? volume_at(vobj) : -1;
-        if (vobj && value < 0) { LOG("%5ld s the volume setting is gone, looking again\n", t); vobj = mobj = 0; was_lv = -1; moved = 0; }
+        if (vobj && value < 0) {
+            LOG("%5ld s the volume setting is gone, looking again\n", t);
+            vobj = mobj = 0; was_lv = -1; moved = 0; retry = 0;
+            if (mine >= 0) LOG("%5ld s layer %d: off until found, rc=%d\n", t, mine, switch_off());
+            shown = -1;
+        }
         m = mobj ? mute_at(mobj, &lv) : -1;
         if (m != was_m) { LOG("%5ld s sound state %d\n", t, m); was_m = m; }
         if (m >= 0 && lv != was_lv) {
@@ -601,11 +609,13 @@ int main(int argc, char **argv)
             was_lv = lv;
         }
         if (moved && m >= 0 && lv <= V_TOP) value = lv; /* the saved one misses the first press after mute */
-        if (value != shown || (m == 4) != muted) {
+        if (value >= 0 && (value != shown || (m == 4) != muted)) {
+            int first = shown < 0;
             muted = m == 4;
             LOG("%5ld s volume %d%s\n", t, value, muted ? " muted" : "");
             shown = value;
             if (mine >= 0) { paint(shown); place(); }
+            else if (first) { claim_next(disp, shown); save_own(ownfile); }
         }
         if (tick % 2 == 0) watch_layers(disp, ownfile, shown, t);
         if (tick % 6000 == 0) LOG("%5ld s running on layer %d, volume %d, raised %d, on again %d\n", t, mine, shown, raised, again);

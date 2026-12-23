@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #define OBJ 0xb1a0000u
+#define MOVED 0xb1a1000u /* where the volume setting goes with LOST */
 static int vf = -1, dev_reads, shots; static void *shown_s;
 static void setvol(int v) { unsigned char b = v; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, &b, 1, OBJ + 0x54); pwrite(vf, &b, 1, 0xb170060); }
 
@@ -17,7 +18,11 @@ static void bytes(unsigned char *p, int v) { memcpy(p, &v, 4); }
 static void script(void) {            /* what the real CIC may do meanwhile */
     long t = time(0) - t0;
     if (t >= 2 && phase == 0) { int i; phase = 1; for (i = 0; i < 8; ++i) if (!D[i].foreign) D[i].on = 0; memcpy(O, O0, sizeof O); }   /* screen change */
-    if (!getenv("MUTE")) { static int vs; static const struct { int t, v; } V[] = {{3, 23}, {4, 45}, {5, 60}, {6, 9}, {9, 0}}; if (vs < 5 && t >= V[vs].t) setvol(V[vs++].v); }
+    if (getenv("LOST") && t >= 3) { /* the volume setting moves, holding 33 */
+        static int ls; unsigned char z[4] = {0}, v = 33; unsigned w[3] = {0x83f346c, 0x10017, 0x73726550};
+        if (!ls) { ls = 1; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR); pwrite(vf, z, 4, OBJ + 0x3c); pwrite(vf, &w[0], 4, MOVED); pwrite(vf, &w[1], 4, MOVED + 8); pwrite(vf, &w[2], 4, MOVED + 0x3c); pwrite(vf, &v, 1, MOVED + 0x54); } }
+    if (getenv("LOST") && t >= 5 && !D[7].on) { static int lc; if (!lc++) { ++bad; fprintf(stderr, "MOCK: not shown again after the move\n"); } }
+    if (!getenv("MUTE") && !getenv("LOST")) { static int vs; static const struct { int t, v; } V[] = {{3, 23}, {4, 45}, {5, 60}, {6, 9}, {9, 0}}; if (vs < 5 && t >= V[vs].t) setvol(V[vs++].v); }
     if (getenv("MUTE")) { /* mute, then VOL +: only the live volume moves, to 1 */
         static int ms; unsigned char b; if (vf < 0) vf = open(getenv("FAKEAS"), O_RDWR);
         if (ms == 0 && t >= 1) { ms = 1; b = 4; pwrite(vf, &b, 1, 0xb17004c); }
@@ -58,5 +63,6 @@ int *__get_errno_ptr(void) { static int e; return &e; }
 int devctl(int fd, int c, void *p, unsigned n, int *got) { if (c == 0x40100803) { strcpy((char *)p + 8, getenv("PNAME") ? getenv("PNAME") : "usr/HBproject/CicHighEceUsaRoot"); return 0; }
     static const unsigned A[][3] = {{0x8040000, 0x2000000, 0x502}, {0x9f53000, 0x1e0000, 0x80302}, {0xb000000, 0x300000, 0x80382}, {0x7f00000, 0x80000, 0x81382}, {0x50000000, 0x100000, 0x10301}, {0x51000000, 0x100000, 0x90302}};
     unsigned char *b = p; if (c != 0x40300802) ++bad; memset(p, 0, 6 * 48);
+    for (int i = 0; i < 8; ++i) if (D[i].on && !D[i].foreign) { ++bad; fprintf(stderr, "MOCK: layer %d on while the volume is unknown\n", i); }
     for (int i = 0; i < 6; ++i) { memcpy(b + 48 * i, &A[i][0], 4); memcpy(b + 48 * i + 8, &A[i][1], 4); memcpy(b + 48 * i + 16, &A[i][2], 4); }
     *got = 6; return 0; }
