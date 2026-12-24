@@ -12,35 +12,37 @@ Tested on an F30 with CIC High.
 ## Use
 
 Download the zip from Releases and copy what's inside the folder (`copie_scr.sh` and `APPS`) to an empty FAT32
-USB stick. Plug it in once the iDrive has started, wait about 30 seconds, then unplug it.
+USB stick. Plug it in once the iDrive has started. A menu comes up on the screen after about 30 seconds.
+
+Turn the knob to move, press it to pick, and press BACK to close. While the menu is up the knob only works the menu,
+and the iDrive gets it back when the menu closes. The menu closes by itself after two minutes without a turn or press.
 
 ## Install
 
-Installing puts the tools on the head unit's hard disk and starts them about a minute after every start of the
-iDrive. To start them, it adds a small plugin of its own (two files, about 3 KB) in its own folder next to the
-iDrive's plugins. Nothing of the head unit's own software and no other plugin is changed.
+The menu shows the iDrive coding, the software version and what is installed. Tick the tools you want, then pick
+Install. They go on the head unit's hard disk and start by themselves about a minute after every start of the iDrive.
+To start them, install adds a small plugin of its own (two files, about 3 KB) in its own folder next to the iDrive's
+plugins. Nothing of the head unit's own software and no other plugin is changed.
 
-The iDrive only loads plugins when `REMOTE_HMI` is on in its coding. Install checks this and refuses while it is off.
-
-1. On the stick, delete the file `off` in `APPS/install`.
-2. Plug the stick in once the iDrive has started, wait about a minute, then unplug it.
-3. Put an empty file named `off` back in `APPS/install`.
-
-`CICTOOLS.TXT` on the stick says what was done. Install refuses and changes nothing if the head unit's software is
-not the version these tools know, if `REMOTE_HMI` is off, or if there is not enough room.
+The iDrive only loads plugins when `REMOTE_HMI` is on in its coding. The menu says when it is off, and Install stays
+greyed out until it is on. Install also refuses and changes nothing if the head unit's software is not the version
+these tools know, or if there is not enough room. `CICTOOLS.TXT` on the stick says what was done.
 
 If a start is cut short twice in a row, or the iDrive has a problem right after a start, the tools stop starting by
 themselves until you install again.
 
 ## Update
 
-Same steps as Install, with the stick from the new release. Settings and logs on the head unit are kept. The new
-version starts at the next start of the iDrive. The plugin is only written again when it changed.
+Plug in the stick from the new release and pick Update in the menu. Settings and logs on the head unit are kept. The
+new version starts at the next start of the iDrive. The plugin is only written again when it changed.
 
 ## Uninstall
 
-Same steps as Install, but with the `off` file in `APPS/uninstall`. It removes the plugin first, then the files on the
-hard disk. A bar already on the screen goes away when the iDrive turns off.
+Pick Uninstall in the menu. It removes the plugin first, then the files on the hard disk. A bar already on the screen
+goes away when the iDrive turns off.
+
+If the menu does not come up, uninstall works without it too: on the stick, delete the file `off` in `APPS/uninstall`,
+plug the stick in, wait about a minute and unplug it.
 
 To skip the start once without uninstalling, plug in a stick with an empty file named `cic-tools-off` at the top
 before the iDrive starts.
@@ -53,5 +55,6 @@ Needs Docker.
 
     ./build/build.sh volume     # writes out/volume/volume
     ./build/build.sh plugin     # writes out/plugin/CicTools.so and checks its shape
+    ./build/build.sh menu       # writes out/menu/menu
     ./make_release.sh 0.2.0     # writes dist/cic-tools-0.2.0.zip
-    install/test/run_tests.sh   # tests install, boot and uninstall on the Mac
+    install/test/run_tests.sh   # tests the menu's script, install, boot and uninstall on the Mac

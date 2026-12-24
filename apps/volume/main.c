@@ -9,6 +9,7 @@ extern char *fgets(char *, int, FILE *);
 extern int sprintf(char *, const char *, ...);
 extern void *memset(void *, int, unsigned long);
 extern int unlink(const char *);
+extern int access(const char *, int);
 extern long time(long *);
 extern int usleep(unsigned);
 extern void (*signal(int, void (*)(int)))(int);
@@ -494,6 +495,10 @@ static void claim_next(void *disp, int value) /* first free layer that works, mo
     LOG("no free layer left\n");
 }
 
+#define MENU_UP "/tmp/cictools-menu.facts" /* there while the cic-tools menu is on screen */
+
+static int menu_up(void) { return access(MENU_UP, 0) == 0; } /* the bar stays behind the menu */
+
 static void watch_layers(void *disp, const char *ownfile, int value, long t) /* value -1 = unknown, keep ours off */
 {
     static int fails;
@@ -519,7 +524,7 @@ static void watch_layers(void *disp, const char *ownfile, int value, long t) /* 
                 s.src[0], s.src[1], s.src[2], s.src[3], s.dst[0], s.dst[1], s.dst[2], s.dst[3]);
         L[i].last = s;
     }
-    if (mine >= 0 && fails < 20) {
+    if (mine >= 0 && fails < 20 && !menu_up()) {
         rc = move_to(disp, mine, nl - 1);
         if (rc < 0) { ++fails; LOG("%5ld s order failed\n", t); }
         if (rc > 0 && ++raised <= 60) LOG("%5ld s moved to the front again\n", t);

@@ -15,17 +15,31 @@
 #undef environ
 
 #define FAKE_FD 7
+#define MARK_FD 8
 static char *fake_env[] = { "PATH=/bin", 0 };
 char **m_environ = fake_env;
-static int script_there = 1, null_opens = 1, spawns, closed = -1;
+static int script_there = 1, null_opens = 1, mark_opens = 1, marked, mark_closed, spawns, closed = -1;
 static const char *spawn_path;
 static int spawn_count, spawn_fds[STD_FDS];
 static struct inheritance spawn_how;
 static char *const *spawn_argv, *const *spawn_envp;
 
 int m_access(const char *path, int mode) { return script_there && !strcmp(path, SCRIPT) && mode == READABLE ? 0 : -1; }
-int m_open(const char *path, int flags, ...) { return null_opens && !strcmp(path, NULL_DEVICE) && flags == READ_WRITE ? FAKE_FD : -1; }
-int m_close(int fd) { closed = fd; return 0; }
+int m_open(const char *path, int flags, ...)
+{
+    if (!strcmp(path, RAN_MARK) && flags == WRITE_NEW) {
+        if (!mark_opens) return -1;
+        marked++;
+        return MARK_FD;
+    }
+    return null_opens && !strcmp(path, NULL_DEVICE) && flags == READ_WRITE ? FAKE_FD : -1;
+}
+int m_close(int fd)
+{
+    if (fd == MARK_FD) mark_closed++;
+    else closed = fd;
+    return 0;
+}
 
 int m_spawn(const char *path, int count, const int map[], const void *how, char *const argv[], char *const envp[])
 {
@@ -77,14 +91,19 @@ int main(int argc, char **argv)
         check(spawn_how.flags == 0x2007, "new group, clean signals, no zombie");
         check(spawn_how.sigdefault[0] == ~0U && spawn_how.sigdefault[1] == ~0U, "every signal back to default");
         check(no_other_fields(), "nothing else set");
+        check(marked == 1 && mark_closed == 1, "leaves its mark in RAM and closes it");
         pluginAppInfo.create(0, "CicTools", 0, 0);
-        check(spawns == 1, "a second create starts nothing");
+        check(spawns == 1 && marked == 1, "a second create starts nothing");
     } else if (!strcmp(c, "no-script")) {
         script_there = 0;
         check(pluginAppInfo.create(0, "CicTools", 0, 0) == 0 && spawns == 0, "no start script, nothing spawned");
+        check(marked == 1, "  but the mark says HmiMain ran it");
     } else if (!strcmp(c, "no-null")) {
         null_opens = 0;
         check(pluginAppInfo.create(0, "CicTools", 0, 0) == 0 && spawns == 0 && closed == -1, "no /dev/null, nothing spawned");
+    } else if (!strcmp(c, "no-mark")) {
+        mark_opens = 0;
+        check(pluginAppInfo.create(0, "CicTools", 0, 0) == 0 && spawns == 1 && mark_closed == 0, "no mark possible, still starts");
     } else {
         check(0, "unknown case");
     }

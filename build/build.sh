@@ -18,7 +18,7 @@ CF="-m4 -ml -mdiv=call-div1 -O2 -fno-builtin -fno-stack-protector -fno-asynchron
 LF="-Wl,--hash-style=sysv -Wl,-z,norelro -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=0x1000 -Wl,--no-warn-rwx-segments"
 if [ "$A" = plugin ]; then
  $CC $CF -fPIC -c $S -o $O/main.o
- $CC -m4 -ml -shared -nostdlib -o $O/$OUT $O/main.o $O/stubs/libc.so.2 -Wl,-soname,$OUT -Wl,-z,text -Wl,-z,nocombreloc -Wl,--no-undefined $LF
+ $CC -m4 -ml -shared -nostdlib -o $O/$OUT $O/main.o $O/stubs/libc.so.2 -Wl,-soname,$OUT -Wl,-init,on_load -Wl,-z,text -Wl,-z,nocombreloc -Wl,--no-undefined $LF
 else
  $CC $CF -fno-pic -fno-pie -c build/start.S -o $O/start.o
  $CC $CF -fno-pic -fno-pie -c $S -o $O/main.o

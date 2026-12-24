@@ -1,16 +1,21 @@
 # paths and helpers shared by install and uninstall (sourced, run by the stick launcher with USB and APP set)
 PATH=$PATH:/proc/boot:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/opt/bin
 export PATH
+umask 022
 R=${CICTOOLS_ROOT:-}
 BASE=$R/mnt/hbdebug/cic-tools
 STATE=$BASE/state
 # HmiMain loads every plugin folder here at boot, ours only starts start.sh
 PLUGINS=$R/mnt/EFS_RO/Hmi/data/ro/Plugins
-PLUGIN=$PLUGINS/CicTools
-PLUGIN_FILES="CicTools.so CicTools.manifest"
+PLUGIN=$PLUGINS/CTL
+PLUGIN_FILES="CicTools.so CicTools.xml CicTools.manifest"
 MANIFEST=$PLUGIN/CicTools.manifest
 OUR_NAME="<name>CicTools</name>"
 LOG=$USB/CICTOOLS.TXT
+# in RAM, gone at the next start: the plugin ran this start, install ran this start
+PLUGIN_RAN=$R/tmp/cictools-plugin-ran
+PLUGIN_LOADED=$R/tmp/cictools-plugin-loaded
+INSTALLED_NOW=$R/tmp/cictools-installed-now
 FLASH_OPEN=
 
 flush() {

@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<pluginApps>
+  <pluginApp applicationType="Multimedia" text="CIC Tools">
+    <actions />
+    <models />
+    <hmiStates>
+      <hmiState id="7001" text="CIC Tools">
+        <components>
+          <button id="7002" text="CIC Tools" />
+        </components>
+      </hmiState>
+    </hmiStates>
+    <events />
+  </pluginApp>
+</pluginApps>

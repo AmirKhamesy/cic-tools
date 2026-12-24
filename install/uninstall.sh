@@ -29,7 +29,7 @@ save_logs() {
   cp "$f" "$SAVED/${a##*/}-${f##*/}"
  done
  flush
- log "logs saved to APPS/uninstall/saved"
+ log "logs saved to APPS/${APP##*/}/saved"
 }
 
 # the manifest first so HmiMain stops loading the folder, then our other files, the folder only when empty
@@ -39,7 +39,7 @@ remove_plugin() {
   return 0
  fi
  if ! plugin_is_ours; then
-  log "plugin: left alone, Plugins/CicTools is not ours"
+  log "plugin: left alone, Plugins/CTL is not ours"
   return 0
  fi
  open_flash || { close_flash; left "$PLUGIN"; return 0; }

@@ -68,12 +68,13 @@ make_stick() {
  A=$STICK/APPS
  mkdir -p "$A/install" "$A/uninstall" "$A/volume"
  cp install.sh "$A/install/run.sh"
- cp common.sh start.sh CicTools.manifest "$A/install/"
+ cp common.sh start.sh CicTools.manifest CicTools.xml "$A/install/"
  echo "plugin $2" > "$A/install/CicTools.so"
  cp uninstall.sh "$A/uninstall/run.sh"
  cp common.sh "$A/uninstall/"
  echo "$1" > "$A/install/version"
- printf '#!/bin/sh\nexit ${FAKE_VERSION:-0}\n' > "$A/install/vercheck"
+ printf '#!/bin/sh\n[ "$1" = sums ] && { [ -n "${FAKE_DAMAGED:-}" ] && echo "$FAKE_DAMAGED" && exit 3; exit 0; }\nexit ${FAKE_VERSION:-0}\n' > "$A/install/vercheck"
+ : > "$A/install/sums"
  cat > "$A/volume/run.sh" <<'EOF'
 echo started >> "$APP/ran"
 [ -n "${CRASH_HMI:-}" ] && rm -f "$CICTOOLS_ROOT/hmi-up"
@@ -85,7 +86,10 @@ EOF
  mkdir -p "$A/sometool"
  echo "exit 0" > "$A/sometool/run.sh"
  : > "$A/sometool/off"
- chmod 755 "$A/install/vercheck" "$A/volume/volume"
+ # what the menu runs, with a stand-in for the menu program
+ cp install.sh uninstall.sh menu.sh "$A/install/"
+ cp test/menu_mock.sh "$A/install/menu"
+ chmod 755 "$A/install/vercheck" "$A/volume/volume" "$A/install/menu"
  : > "$A/install/off"
  : > "$A/uninstall/off"
 }
@@ -97,8 +101,8 @@ new_cic() {
  STICK=$ROOT/fs/usb0
  BASE=$ROOT/mnt/hbdebug/cic-tools
  PLUGINS=$ROOT/mnt/EFS_RO/Hmi/data/ro/Plugins
- PLUGIN=$PLUGINS/CicTools
- mkdir -p "$ROOT/mnt/hbdebug/core" "$ROOT/proc" "$STICK" "$PLUGINS/PIM" "$PLUGINS/A4AApp"
+ PLUGIN=$PLUGINS/CTL
+ mkdir -p "$ROOT/mnt/hbdebug/core" "$ROOT/proc" "$ROOT/tmp" "$STICK" "$PLUGINS/PIM" "$PLUGINS/A4AApp"
  echo "<plugin><name>PIM</name></plugin>" > "$PLUGINS/PIM/PIM.manifest"
  echo "<plugin><name>A4AApp</name></plugin>" > "$PLUGINS/A4AApp/A4AApp.manifest"
  [ -n "${1:-}" ] && add_other_plugin
@@ -139,10 +143,34 @@ run_app() {
  return $RC
 }
 
-# what HmiMain does at boot with REMOTE_HMI on: load each plugin folder with a manifest, ours runs start.sh
+# run_menu PICK [FAKE_SETTING=VALUE...]: the stick's menu, where the stand-in picks PICK; what it saw goes to $SEEN.*
+run_menu() {
+ pick=$1
+ shift
+ SEEN=$W/seen
+ rm -f "$SEEN".*
+ (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" CICTOOLS_MENU_FILES="$W/menu" MENU_POLL=0.05 MENU_PICK="$pick" MENU_SEEN="$SEEN" \
+  USB="$STICK" APP="$STICK/APPS/install" "$@" $SH "$STICK/APPS/install/menu.sh") > /dev/null 2>&1
+ RC=$?
+ [ "$(cat "$ROOT/flash")" = ro ] || FLASH_LEFT_OPEN="$FLASH_LEFT_OPEN menu"
+ return $RC
+}
+
+saw() {
+ grep -qx "$2" "$SEEN.$1"
+}
+
+menu_files_left() {
+ ls "$W"/menu* > /dev/null 2>&1
+}
+
+# what HmiMain does at boot with REMOTE_HMI on: load each plugin folder with a manifest, ours marks it ran and runs start.sh
 # boot [FAKE_SETTING=VALUE...]
 boot() {
+ rm -f "$ROOT"/tmp/*
  [ -f "$PLUGIN/CicTools.manifest" ] && [ -f "$PLUGIN/CicTools.so" ] && [ -f "$BASE/start.sh" ] || return 0
+ : > "$ROOT/tmp/cictools-plugin-loaded"
+ : > "$ROOT/tmp/cictools-plugin-ran"
  (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" HMI_WAIT=0 SETTLE=0 GOOD_AFTER=0 "$@" /bin/ksh "$BASE/start.sh") > /dev/null 2>&1
  return 0
 }
@@ -215,9 +243,9 @@ suite() {
  mkdir "$PLUGIN"
  echo "<plugin><name>Someone</name></plugin>" > "$PLUGIN/CicTools.manifest"
  chmod -R a-w "$PLUGINS"
- NAME="refuses when Plugins/CicTools is someone else's"
+ NAME="refuses when Plugins/CTL is someone elses"
  run_app install
- ok logged "REFUSED: Plugins/CicTools holds a plugin that is not ours"
+ ok logged "REFUSED: Plugins/CTL holds a plugin that is not ours"
  NAME="  and uninstall leaves it alone"
  run_app uninstall
  ok grep -q Someone "$PLUGIN/CicTools.manifest"
@@ -229,6 +257,20 @@ suite() {
  run_app install
  ok logged "REFUSED: uninstall is turned on too"
  : > "$STICK/APPS/uninstall/off"
+
+ new_cic
+ NAME="refuses damaged files on the stick"
+ run_app install FAKE_DAMAGED=install/CicTools.so
+ ok logged "REFUSED: files on the stick are damaged, copy the release onto it again: install/CicTools.so"
+ NAME="  and changes nothing"
+ ok nothing_installed
+ ok flash_untouched
+
+ new_cic
+ rm "$STICK/APPS/install/sums"
+ NAME="refuses without the sums on the stick"
+ run_app install
+ ok logged "REFUSED: APPS/install/sums is missing"
 
  new_cic
  rm "$STICK/APPS/install/CicTools.so"
@@ -262,6 +304,12 @@ suite() {
  ok sh -c "cmp '$STICK/APPS/install/CicTools.so' '$PLUGIN/CicTools.so' && cmp '$STICK/APPS/install/CicTools.manifest' '$PLUGIN/CicTools.manifest'"
  NAME="  plugin files read only"
  ok sh -c "ls -l '$PLUGIN/CicTools.so' | grep -q '^-r-xr-xr-x'"
+ NAME="  its UI description next to it, as the manifest says"
+ ok sh -c "cmp '$STICK/APPS/install/CicTools.xml' '$PLUGIN/CicTools.xml' && grep -q '<DescFile>/usr/Hmi/data/ro/Plugins/CTL/CicTools.xml</DescFile>' '$PLUGIN/CicTools.manifest'"
+ NAME="  plugin folder not writable by others"
+ ok sh -c "ls -ld '$PLUGIN' | grep -q '^d....-..-.'"
+ NAME="  marks in RAM that it was installed this start"
+ ok test -f "$ROOT/tmp/cictools-installed-now"
  NAME="  flash opened once and closed again"
  ok sh -c "[ \"\$(cat '$ROOT/mount.log')\" = \"\$(printf -- '-uw /mnt/EFS_RO\n-ur /mnt/EFS_RO')\" ]"
  NAME="  app and tools on the hard disk"
@@ -455,6 +503,74 @@ suite() {
  ok nothing_installed
  NAME="  its files untouched"
  ok test "$before" = "$(other_files)"
+
+ new_cic
+ NAME="menu shows what it found"
+ run_menu ""
+ ok saw before "stick 0.1.0"
+ ok saw before "installed "
+ ok saw before "coding on"
+ ok saw before "software known"
+ ok saw before "app volume 0"
+ ok saw before "usb $STICK"
+ ok saw before "boot not"
+ NAME="  and leaves no files behind"
+ no menu_files_left
+ NAME="menu shows REMOTE_HMI off"
+ run_menu "" FAKE_REMOTE_HMI=vNICHT_AKTIV
+ ok saw before "coding off"
+ NAME="menu shows another software version"
+ run_menu "" FAKE_VERSION=1
+ ok saw before "software other"
+ NAME="menu installs the apps picked"
+ run_menu "install volume"
+ ok saw done 0
+ ok test -f "$BASE/apps/volume/volume"
+ ok test -f "$PLUGIN/CicTools.manifest"
+ ok saw after "installed 0.1.0"
+ ok saw after "app volume 1"
+ ok saw after "boot pending"
+ NAME="  without telling to put an off file back"
+ no logged "off file back"
+ NAME="  and starts them at boot"
+ boot
+ ok test "$(starts)" = 1
+ NAME="  and after that start shows they started"
+ run_menu ""
+ ok saw before "boot started"
+ NAME="  or that HmiMain loaded it but did not start it"
+ rm -f "$ROOT"/tmp/*
+ : > "$ROOT/tmp/cictools-plugin-loaded"
+ run_menu ""
+ ok saw before "boot loaded"
+ NAME="  or that they did not, when HmiMain left them out"
+ rm -f "$ROOT"/tmp/*
+ run_menu ""
+ ok saw before "boot not"
+ NAME="menu install with nothing picked is refused"
+ run_menu "install"
+ ok saw done 1
+ ok logged "REFUSED: no apps picked"
+ NAME="menu update"
+ make_stick 0.2.0 2
+ run_menu "install volume"
+ ok saw done 0
+ ok saw after "installed 0.2.0"
+ ok logged "UPDATED 0.1.0 to 0.2.0"
+ NAME="menu install refused when REMOTE_HMI is off"
+ new_cic
+ run_menu "install volume" FAKE_REMOTE_HMI=vNICHT_AKTIV
+ ok saw done 1
+ ok nothing_installed
+ NAME="menu uninstall"
+ run_menu "install volume"
+ run_menu "uninstall"
+ ok saw done 0
+ ok nothing_installed
+ ok saw after "installed "
+ ok saw after "app volume 0"
+ NAME="  and leaves no files behind"
+ no menu_files_left
 
  NAME="flash read only again after every run"
  ok test -z "$FLASH_LEFT_OPEN"

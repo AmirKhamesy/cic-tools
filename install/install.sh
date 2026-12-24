@@ -75,17 +75,25 @@ check_stick() {
  if [ -f "$USB/APPS/uninstall/run.sh" ] && [ ! -f "$USB/APPS/uninstall/off" ]; then
   refuse "uninstall is turned on too, put its off file back first"
  fi
- for f in $TOOLS $PLUGIN_FILES; do
+ for f in $TOOLS $PLUGIN_FILES sums; do
   [ -f "$APP/$f" ] || refuse "APPS/install/$f is missing"
  done
+ damaged=$("$APP/vercheck" sums "$APP/sums" "$USB/APPS") || refuse "files on the stick are damaged, copy the release onto it again:" $damaged
  APPS=
- for d in "$USB/APPS"/*; do
-  n=${d##*/}
-  case "$n" in install | uninstall) continue ;; esac
-  [ -f "$d/run.sh" ] || continue
-  if [ -f "$d/off" ]; then log "skip $n, it is off on the stick"; continue; fi
-  APPS="$APPS $n"
- done
+ if [ -n "${CICTOOLS_APPS:-}" ]; then
+  for n in $CICTOOLS_APPS; do
+   [ -f "$USB/APPS/$n/run.sh" ] || refuse "APPS/$n is not on the stick"
+   APPS="$APPS $n"
+  done
+ else
+  for d in "$USB/APPS"/*; do
+   n=${d##*/}
+   case "$n" in install | uninstall) continue ;; esac
+   [ -f "$d/run.sh" ] || continue
+   if [ -f "$d/off" ]; then log "skip $n, it is off on the stick"; continue; fi
+   APPS="$APPS $n"
+  done
+ fi
  [ -n "$APPS" ] || refuse "no apps on the stick"
  log "apps:$APPS"
 }
@@ -113,7 +121,7 @@ check_remote_hmi() {
 }
 
 check_plugin() {
- plugin_is_ours || refuse "Plugins/CicTools holds a plugin that is not ours"
+ plugin_is_ours || refuse "Plugins/CTL holds a plugin that is not ours"
  FLASH_WRITES=
  for f in $PLUGIN_FILES; do
   cmp -s "$APP/$f" "$PLUGIN/$f" 2>/dev/null || FLASH_WRITES="$FLASH_WRITES $f"
@@ -173,6 +181,7 @@ install_plugin() {
  [ -n "$FLASH_WRITES" ] || return 0
  open_flash || give_up "could not open the flash for writing"
  make_dir "$PLUGIN"
+ chmod 755 "$PLUGIN"
  for f in $PLUGIN_FILES; do
   put "$APP/$f" "$PLUGIN/$f" 555
  done
@@ -198,8 +207,12 @@ check_space
 copy_files
 install_plugin
 reset_guard
+echo > "$INSTALLED_NOW" 2>/dev/null
+# picked in the menu, nothing to put back on the stick
+AFTER=". Put the off file back in APPS/install"
+[ -n "${CICTOOLS_APPS:-}" ] && AFTER=
 if [ -z "$OLD" ]; then
- log "INSTALLED $NEW: starts by itself at every start of the iDrive. Put the off file back in APPS/install"
+ log "INSTALLED $NEW: starts by itself at every start of the iDrive$AFTER"
 else
- log "UPDATED $OLD to $NEW: the new version starts at the next start of the iDrive. Put the off file back in APPS/install"
+ log "UPDATED $OLD to $NEW: the new version starts at the next start of the iDrive$AFTER"
 fi
