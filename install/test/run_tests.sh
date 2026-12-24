@@ -634,6 +634,9 @@ for SH in /bin/ksh /bin/dash; do
 done
 echo "== plugin"
 sh test/plugin_test.sh "$W" || FAILS=$((FAILS + 1))
+echo "== menu screens"
+clang -g -fsanitize=address,undefined -Wall -fno-builtin -Wno-incompatible-library-redeclaration -o "$W/menu_test" test/menu_test.c || exit 1
+ASAN_OPTIONS=detect_leaks=0 "$W/menu_test" || FAILS=$((FAILS + 1))
 echo "== vercheck"
 sh test/vercheck_test.sh "$W" || FAILS=$((FAILS + 1))
 [ $FAILS = 0 ] && echo "all passed" || echo "$FAILS failed"

@@ -4,6 +4,7 @@
 F(_init_libc) F(exit) F(__set_fpscr) F(fopen) F(fprintf) F(fflush) F(fclose) F(fgets) F(sprintf) F(memset)
 F(unlink) F(time) F(usleep) F(signal) F(open64) F(close) F(read) F(lseek64) F(devctl) F(__get_errno_ptr)
 F(open) F(access) F(spawn) F(write) F(lseek) F(fsync) F(dlopen) F(dlsym)
+F(sync) F(sysmgr_reboot)
 char **environ;
 #endif
 #ifdef LIBGF

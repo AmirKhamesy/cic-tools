@@ -19,6 +19,8 @@ extern int read(int, void *, unsigned);
 extern int write(int, const void *, unsigned);
 extern long long lseek64(int, long long, int);
 extern int devctl(int, int, void *, unsigned, int *);
+extern void sync(void);
+extern int sysmgr_reboot(void);
 
 extern int gf_dev_attach(void **, const char *, void *);
 extern void gf_dev_detach(void *);
@@ -542,13 +544,13 @@ static void footer(const char *t) { text(lay->left, lay->foot_y, lay->small, DIM
 
 /* the screens */
 
-enum { STARTING, MAIN, WORKING, RESULT, FAILED };
-enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE };
+enum { STARTING, MAIN, WORKING, RESULT, RESTARTING, FAILED };
+enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE, ROW_RESTART, ROW_BACK };
 #define MAXROWS (MAXAPPS + 3)
 
 static int screen = STARTING, focus, nrows, row_kind[MAXROWS], row_app[MAXROWS], row_on[MAXROWS], result, working_on, dots;
 static int progress, closes_in;
-static const char *doing = "STARTING", *problem;
+static const char *doing = "STARTING", *problem, *hint = "NOTHING WAS CHANGED.";
 static char row_text[MAXROWS][48];
 
 static int can_install(void)
@@ -587,6 +589,19 @@ static void build_rows(void)
     if (focus >= nrows || !row_on[focus]) for (focus = 0; !row_on[focus]; ++focus) ;
 }
 
+/* a finished install or update offers a restart, anything else shows its log */
+static void build_result_rows(void)
+{
+    nrows = focus = 0;
+    if (result != 0 || working_on != ROW_INSTALL) return;
+    sprintf(row_text[0], "RESTART IDRIVE");
+    row_kind[0] = ROW_RESTART;
+    sprintf(row_text[1], "BACK");
+    row_kind[1] = ROW_BACK;
+    row_on[0] = row_on[1] = 1;
+    nrows = 2;
+}
+
 static void status_row(int i, const char *label, const char *value, unsigned c)
 {
     int y = lay->status_y + i * lay->status_step;
@@ -601,26 +616,9 @@ static void tick_box(int x, int y, int on) /* a frame, filled orange when picked
     if (on) { color(AMBER); box(x + m, y + m, t - 2 * m, t - 2 * m); }
 }
 
-static void draw_main(void)
+static void draw_rows(void)
 {
-    char s[64], right[40];
     int i, gap, h, wide = W - 2 * lay->left, th = line_h(lay->body);
-    sprintf(right, "ON THE STICK %s", f.stick);
-    title("CIC TOOLS", INK, right);
-    if (same_text(f.coding, "on")) status_row(0, "CODING", "REMOTE_HMI ON", INK);
-    else if (same_text(f.coding, "off")) status_row(0, "CODING", "NEEDED: REMOTE_HMI IS OFF", AMBER);
-    else status_row(0, "CODING", "COULD NOT CHECK", AMBER);
-    if (same_text(f.software, "known")) status_row(1, "SOFTWARE", "SUPPORTED", INK);
-    else if (same_text(f.software, "other")) status_row(1, "SOFTWARE", "NOT SUPPORTED", AMBER);
-    else status_row(1, "SOFTWARE", "COULD NOT CHECK", AMBER);
-    if (f.half) status_row(2, "ON THE CIC", "HALF INSTALLED: INSTALL OR UNINSTALL", AMBER);
-    else if (f.held) { sprintf(s, "%s, HELD OFF AFTER A CRASH", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
-    else if (f.installed[0] && f.boot == 1) { sprintf(s, "%s, STARTED AT BOOT", f.installed); status_row(2, "ON THE CIC", s, INK); }
-    else if (f.installed[0] && f.boot == 2) { sprintf(s, "%s, RESTART TO START IT", f.installed); status_row(2, "ON THE CIC", s, INK); }
-    else if (f.installed[0] && f.boot == 3) { sprintf(s, "%s, LOADED BUT DID NOT START", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
-    else if (f.installed[0]) { sprintf(s, "%s, NOT STARTED AT BOOT", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
-    else status_row(2, "ON THE CIC", "NOT INSTALLED", INK);
-    color(RULE); box(lay->left, lay->rule2, wide, 2);
     gap = (lay->foot_y - 8 - lay->rows_top) / (nrows ? nrows : 1);
     if (gap > lay->row_step) gap = lay->row_step;
     h = gap - 6;
@@ -638,6 +636,28 @@ static void draw_main(void)
     }
 }
 
+static void draw_main(void)
+{
+    char s[64], right[40];
+    sprintf(right, "ON THE STICK %s", f.stick);
+    title("CIC TOOLS", INK, right);
+    if (same_text(f.coding, "on")) status_row(0, "CODING", "REMOTE_HMI ON", INK);
+    else if (same_text(f.coding, "off")) status_row(0, "CODING", "NEEDED: REMOTE_HMI IS OFF", AMBER);
+    else status_row(0, "CODING", "COULD NOT CHECK", AMBER);
+    if (same_text(f.software, "known")) status_row(1, "SOFTWARE", "SUPPORTED", INK);
+    else if (same_text(f.software, "other")) status_row(1, "SOFTWARE", "NOT SUPPORTED", AMBER);
+    else status_row(1, "SOFTWARE", "COULD NOT CHECK", AMBER);
+    if (f.half) status_row(2, "ON THE CIC", "HALF INSTALLED: INSTALL OR UNINSTALL", AMBER);
+    else if (f.held) { sprintf(s, "%s, HELD OFF AFTER A CRASH", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
+    else if (f.installed[0] && f.boot == 1) { sprintf(s, "%s, STARTED AT BOOT", f.installed); status_row(2, "ON THE CIC", s, INK); }
+    else if (f.installed[0] && f.boot == 2) { sprintf(s, "%s, RESTART TO START IT", f.installed); status_row(2, "ON THE CIC", s, INK); }
+    else if (f.installed[0] && f.boot == 3) { sprintf(s, "%s, LOADED BUT DID NOT START", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
+    else if (f.installed[0]) { sprintf(s, "%s, NOT STARTED AT BOOT", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
+    else status_row(2, "ON THE CIC", "NOT INSTALLED", INK);
+    color(RULE); box(lay->left, lay->rule2, W - 2 * lay->left, 2);
+    draw_rows();
+}
+
 static void draw_starting(void)
 {
     int wide = W - 2 * lay->left, y = lay->status_y + 2 * lay->status_step, h = line_h(lay->body);
@@ -652,7 +672,7 @@ static void draw_failed(void)
     char s[40];
     title("CIC TOOLS", INK, 0);
     text(lay->left, lay->status_y, lay->body, AMBER, problem, W - 2 * lay->left);
-    text(lay->left, lay->status_y + 2 * lay->status_step, lay->small, DIM, "NOTHING WAS CHANGED.", W - 2 * lay->left);
+    text(lay->left, lay->status_y + 2 * lay->status_step, lay->small, DIM, hint, W - 2 * lay->left);
     sprintf(s, "CLOSES IN %d S", closes_in);
     footer(s);
 }
@@ -679,6 +699,11 @@ static void draw_result(void)
     int i;
     for (i = 0; i < ntail && result == 0; ++i) if (starts_with(tail[i], "UPDATED")) t = "UPDATED";
     title(t, result == 0 ? INK : BAD, 0);
+    if (nrows) {
+        text(lay->left, lay->status_y, lay->body, INK, "RESTART FOR THE CHANGES TO TAKE EFFECT", W - 2 * lay->left);
+        draw_rows();
+        return;
+    }
     draw_log();
     footer("PRESS THE IDRIVE TO GO BACK");
 }
@@ -716,6 +741,7 @@ static void paint(int top, int bottom)
     else if (screen == MAIN) draw_main();
     else if (screen == WORKING) draw_working();
     else if (screen == RESULT) draw_result();
+    else if (screen == RESTARTING) title("RESTARTING", INK, 0);
     else draw_failed();
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
@@ -879,12 +905,37 @@ static void move_focus(int by)
     while (by < 0 && k > 0) { --k; if (row_on[k]) { focus = k; ++by; } }
 }
 
+static void back_to_main(void)
+{
+    screen = MAIN;
+    focus = 0;
+    build_rows();
+    want(0, H);
+}
+
+/* only comes back when the restart failed */
+static void restart(void)
+{
+    LOG("restarting\n");
+    screen = RESTARTING;
+    want(0, H);
+    repaint();
+    sync();
+    usleep(1000000);
+    sync();
+    if (sysmgr_reboot() == 0) usleep(10000000);
+    hint = "TURN THE IDRIVE OFF AND ON INSTEAD.";
+    fail("COULD NOT RESTART");
+}
+
 /* 1 = close the menu */
 static int pick(void)
 {
     int kind = row_kind[focus];
     if (kind == ROW_APP) { picked[row_app[focus]] ^= 1; build_rows(); return 0; }
     if (kind == ROW_CLOSE) return 1;
+    if (kind == ROW_BACK) { back_to_main(); return 0; }
+    if (kind == ROW_RESTART) { restart(); return 1; }
     working_on = kind;
     log_from = log_lines();
     ntail = 0;
@@ -925,7 +976,7 @@ static void run_menu(void *disp)
                 unlink(file("done"));
                 log_lines();
                 read_facts();
-                build_rows();
+                build_result_rows();
                 screen = RESULT;
                 last_input = now;
                 want(0, H);
@@ -933,7 +984,9 @@ static void run_menu(void *disp)
             }
         } else {
             if (knob < 0 || now - last_input > IDLE_S) return;
-            if (pressed || back) { screen = MAIN; focus = 0; build_rows(); want(0, H); }
+            if (turned && nrows) { move_focus(turned); want(BODY_TOP, H); }
+            if (back || (pressed && !nrows)) back_to_main();
+            else if (pressed && pick()) return;
         }
         if (screen != WORKING && tick % 64 == 0 && access(stick_apps, 0) != 0) { LOG("stick gone\n"); return; }
         if (tick % 32 == 0 && move_to(disp, mine, nl - 1) > 0 && ++raised <= 20) LOG("%ld s moved to the front again\n", now - started);

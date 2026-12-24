@@ -21,6 +21,7 @@ and the iDrive gets it back when the menu closes. The menu closes by itself afte
 
 The menu shows the iDrive coding, the software version and what is installed. Tick the tools you want, then pick
 Install. They go on the head unit's hard disk and start by themselves about a minute after every start of the iDrive.
+Once it is done, pick Restart iDrive to start using them.
 To start them, install adds a small plugin of its own (three files, about 6 KB) in its own folder next to the iDrive's
 plugins. Nothing of the head unit's own software and no other plugin is changed.
 
@@ -37,7 +38,7 @@ If the iDrive stops right after a start three times in a row, the page stays awa
 ## Update
 
 Plug in the stick from the new release and pick Update in the menu. Settings and logs on the head unit are kept. The
-new version starts at the next start of the iDrive. The plugin is only written again when it changed.
+new version starts once the iDrive restarts, which the menu offers when it is done. The plugin is only written again when it changed.
 
 ## Uninstall
 
