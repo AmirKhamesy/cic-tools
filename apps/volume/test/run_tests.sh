@@ -6,10 +6,11 @@ W=$(mktemp -d /tmp/vbt.XXXX); cp fakeas.py "$W/"
 clang -g -fsanitize=address,undefined -Wall -fno-builtin -Wno-incompatible-library-redeclaration -Wno-deprecated-declarations -o "$W/vb" ../main.c mock.c
 clang -g -fsanitize=address,undefined -Wall -fno-builtin -Wno-incompatible-library-redeclaration -Wno-deprecated-declarations -o "$W/look" look.c mock.c
 cd "$W"; export ASAN_OPTIONS=detect_leaks=0
-for k in a b c d e f g h i j k; do mkdir $k; python3 fakeas.py $k/as; done; python3 fakeas.py c/as wrong; python3 fakeas.py e/as muted
+for k in a b c d e f g h i j k l m n o; do mkdir $k; python3 fakeas.py $k/as; done; python3 fakeas.py c/as wrong; python3 fakeas.py e/as muted
 run() { k=$1; t=$2; shift 2; (env "$@" FAKEAS=$k/as ./vb $k.log $k.own $k 2>$k.err & p=$!; sleep $t; kill $p; wait $p); }
 run a 7 X=1 & run b 6 TAKE=4 & run c 4 X=1 & run d 2 X=1 & run e 2 X=1 & run f 4 MUTE=1 &
-run g 6 STILL=1 & run h 10 ONCE=6 & run i 9 MUTE=6 & run j 8 STILL=1 TAKE=5 & run k 6 LOST=1 & wait
+run g 6 STILL=1 & run h 10 ONCE=6 & run i 9 MUTE=6 & run j 8 STILL=1 TAKE=5 & run k 6 LOST=1 &
+run l 4 MODERN=0 & run m 8 STILL=1 MODERN=2 BACK=5 & run n 4 MODERN=0 NOKEY=1 & run o 13 STILL=1 MODERN=7 & wait
 ok=1
 clean() { grep -q "bad=0" $1.err && grep -q "device reads 0" $1.err; }
 check() { if grep -q "$2" $1.log && clean $1; then echo "ok   $3"; else echo "FAIL $3"; ok=0; fi; }
@@ -31,6 +32,11 @@ first() { grep -n "$2" $1.log | head -1 | cut -d: -f1; }
 f=$(first d "volume setting at"); o=$(first d "layer 7: placed")
 if [ -n "$f" ] && [ -n "$o" ] && [ "$f" -lt "$o" ]; then echo "ok   switches the layer on only after finding the volume"; else echo "FAIL layer on before the volume was found"; ok=0; fi
 check k "s volume 33" "goes off when the volume setting moves, back once found"
+check l "s volume 23" "starts with the modern bar"
+in_order m "switches the bar while it runs and shows it" "modern bar" "layer 7: placed shown" "small bar" "layer 7: placed shown"
+in_order n "goes on with square corners when clear ones are refused" "going on without" "layer 7: placed shown, rc=0"
+in_order o "shows the new bar when the old one was hidden" "bar hidden" "modern bar" "layer 7: placed shown" "bar hidden"
+grep -q "on:00100000" m.err || { echo "FAIL left a layer on after switching"; ok=0; }
 ./look 2>look.err || ok=0
 grep -q "bad=0" look.err || { echo "FAIL drawing went off the picture"; ok=0; }
 grep -q "volume" c.log && grep "s volume [0-9]" c.log && { echo "FAIL wrong version showed a number"; ok=0; }
