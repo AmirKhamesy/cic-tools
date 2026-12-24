@@ -21,7 +21,7 @@ and the iDrive gets it back when the menu closes. The menu closes by itself afte
 
 The menu shows the iDrive coding, the software version and what is installed. Tick the tools you want, then pick
 Install. They go on the head unit's hard disk and start by themselves about a minute after every start of the iDrive.
-To start them, install adds a small plugin of its own (two files, about 3 KB) in its own folder next to the iDrive's
+To start them, install adds a small plugin of its own (three files, about 6 KB) in its own folder next to the iDrive's
 plugins. Nothing of the head unit's own software and no other plugin is changed.
 
 The iDrive only loads plugins when `REMOTE_HMI` is on in its coding. The menu says when it is off, and Install stays
@@ -30,6 +30,9 @@ these tools know, or if there is not enough room. `CICTOOLS.TXT` on the stick sa
 
 If a start is cut short twice in a row, or the iDrive has a problem right after a start, the tools stop starting by
 themselves until you install again.
+
+The plugin also adds a CIC Tools page to the iDrive's Multimedia menu, where the volume bar can be turned on and off.
+If the iDrive stops right after a start three times in a row, the page stays away until you install again.
 
 ## Update
 

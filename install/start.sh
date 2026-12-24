@@ -1,7 +1,6 @@
 #!/bin/ksh
-# the plugin runs this while the iDrive starts, it starts the installed apps once the iDrive has settled
-# a start counts as finished after GOOD_AFTER seconds with the iDrive still up and no new crash report
-# one start that did not finish is tried once more, a second one or a crash report holds the apps off until install runs again
+# run by the plugin at boot, starts the installed apps once the iDrive has settled
+# two unfinished starts or a crash report hold the apps off until install runs again
 PATH=$PATH:/proc/boot:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/opt/bin
 export PATH
 R=${CICTOOLS_ROOT:-}
@@ -15,6 +14,8 @@ SETTLE=${SETTLE:-30}
 GOOD_AFTER=${GOOD_AFTER:-60}
 POLL=5
 LOG_MAX=32768
+PAGE_TRIES=3
+NO_TRIES_LEFT=x
 KNOWN=0
 
 rotate_log() {
@@ -68,6 +69,17 @@ check_last_start() {
  say "the last start did not finish, trying once more"
 }
 
+# the plugin uses up a try at every start
+refill_page_tries() {
+ left=
+ [ -f "$STATE/menu" ] && read left < "$STATE/menu"
+ if [ "$left" = $NO_TRIES_LEFT ]; then
+  say "the CIC Tools page is held off after starts that did not finish. Run install again to show it"
+ else
+  echo $PAGE_TRIES > "$STATE/menu"
+ fi
+}
+
 wait_for_hmi() {
  waited=0
  until hmi_up; do
@@ -106,4 +118,5 @@ sleep $GOOD_AFTER
 hmi_up || { say "the iDrive went down after the start, counted as a start that did not finish"; exit 0; }
 [ "$(cores)" = "$(cat "$STATE/cores")" ] || hold "the iDrive wrote a crash report after the start"
 rm -f "$STATE/starting" "$STATE/retry"
+refill_page_tries
 say "running fine"

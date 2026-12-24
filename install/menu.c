@@ -1,6 +1,5 @@
-/* menu: the cic-tools screen shown while the stick is in; the knob picks the apps and installs, updates or uninstalls them */
-/* usage: menu FILES LOG /proc/<pid>...  FILES.facts is written by menu.sh, a pick goes to FILES.do and FILES.go, the result comes back in FILES.done */
-/* (the CIC's /tmp holds no folders, so these are files side by side) */
+/* the cic-tools menu shown while the stick is in */
+/* usage: menu FILES LOG /proc/<pid>...  reads FILES.facts, asks with FILES.do and FILES.go, the answer is FILES.done */
 typedef struct FILE FILE;
 extern FILE *fopen(const char *, const char *);
 extern int fprintf(FILE *, const char *, ...);
@@ -72,7 +71,7 @@ static int starts_with(const char *s, const char *p)
     return 1;
 }
 
-/* ---------- the knob, read from BMW's HmiMain ---------- */
+/* the knob, read from BMW's HmiMain */
 
 #define H_HEADER 0x8040000u
 #define H_CODE 0x1139924u /* code size in the header, at +0x84 */
@@ -144,7 +143,7 @@ static int open_hmi(const char *proc) /* 1 = BMW's HmiMain, the version we know,
 
 static void show_progress(int pct);
 
-/* searches HmiMain's own memory, never devices; keeps the controller and turns that agree on the knob position */
+/* finds the controller and turns that agree on the knob position */
 static void find_knob(void)
 {
     unsigned found[3][MAXFOUND], total = 0, all = 0;
@@ -213,7 +212,7 @@ static int take_knob(void)
     return 0;
 }
 
-/* the press that closed the menu is let go before the knob goes back, so HmiMain never sees half of it */
+/* so HmiMain never sees half a press */
 static void wait_for_let_go(void)
 {
     int i, ok = 1;
@@ -267,7 +266,7 @@ static int read_knob(int *turned, int *pressed, int *back)
     return ok ? 0 : -1;
 }
 
-/* ---------- what menu.sh found, and talking to it ---------- */
+/* what menu.sh found, and talking to it */
 
 #define MAXAPPS 4
 #define LINE 128
@@ -276,7 +275,7 @@ static const char *files;
 static char path_buf[160];
 static struct facts {
     char stick[24], installed[24], coding[12], software[12], usb[48], log[96];
-    int half, held, napps, boot; /* boot: 1 started this start, 2 starts at the next, 0 did not start */
+    int half, held, napps, boot; /* boot: 0 did not start, 1 started, 2 starts next time, 3 only loaded */
     char app[MAXAPPS][24];
 } f;
 static int picked[MAXAPPS];
@@ -384,7 +383,7 @@ static int log_lines(void)
     return n;
 }
 
-/* ---------- drawing ---------- */
+/* drawing */
 
 #define FMT 0x1420 /* BGRA8888 */
 #define BG_TOP 0x2b2d31u /* CIC menu: charcoal, a little lighter at the top */
@@ -541,7 +540,7 @@ static void title(const char *t, unsigned c, const char *right)
 
 static void footer(const char *t) { text(lay->left, lay->foot_y, lay->small, DIM, t, W - 2 * lay->left); }
 
-/* ---------- the screens ---------- */
+/* the screens */
 
 enum { STARTING, MAIN, WORKING, RESULT, FAILED };
 enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE };
@@ -684,7 +683,7 @@ static void draw_result(void)
     footer("PRESS THE IDRIVE TO GO BACK");
 }
 
-/* ---------- our layer ---------- */
+/* our layer */
 
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
@@ -821,8 +820,6 @@ static void hide_screen(void *disp)
     drop();
     LOG("layer %d: off rc=%d, back in place %d\n", n, rc, home >= 0 ? move_to(disp, n, home) : 0);
 }
-
-/* ---------- main ---------- */
 
 #define BODY_TOP (lay->rule1 + 2)
 #define BODY_BOTTOM (lay->foot_y - 4)

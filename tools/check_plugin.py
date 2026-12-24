@@ -2,10 +2,10 @@
 """Checks the built HMI plugin has the shape HmiMain loads: check_plugin.py CicTools.so"""
 import struct, sys
 
-MAX_BYTES = 4096
+MAX_BYTES = 8192
 INFO_SIZE = 20
 CREATE, DESTROY = 12, 16
-IMPORTS = {'access', 'open', 'close', 'spawn', 'environ'}
+IMPORTS = {'access', 'open', 'read', 'write', 'lseek', 'fsync', 'close', 'dlopen', 'dlsym', 'spawn', 'environ'}
 R_SH_GLOB_DAT, R_SH_JMP_SLOT, R_SH_RELATIVE = 163, 164, 165
 DT_NEEDED, DT_HASH, DT_STRTAB, DT_SYMTAB, DT_RELA, DT_RELASZ, DT_JMPREL, DT_PLTRELSZ, DT_INIT = 1, 4, 5, 6, 7, 8, 23, 2, 12
 NOT_ALLOWED = {13: 'FINI', 22: 'TEXTREL', 25: 'INIT_ARRAY', 26: 'FINI_ARRAY', 0x6ffffef5: 'GNU_HASH', 0x6ffffffe: 'VERNEED'}

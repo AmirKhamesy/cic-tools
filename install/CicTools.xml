@@ -1,12 +1,19 @@
 <?xml version='1.0' encoding='utf-8'?>
 <pluginApps>
-  <pluginApp applicationType="Multimedia" text="CIC Tools">
-    <actions />
-    <models />
+  <pluginApp applicationType="Multimedia" applicationWeight="0" text="CIC Tools">
+    <actions>
+      <raAction id="101" />
+    </actions>
+    <models>
+      <raBoolModel id="111" value="FALSE" />
+      <raDataModel id="112" />
+      <raDataModel id="113" />
+    </models>
     <hmiStates>
-      <hmiState id="7001" text="CIC Tools">
+      <hmiState id="10" text="CIC Tools">
         <components>
-          <button id="7002" text="CIC Tools" />
+          <radiobutton id="11" action="101" text="Volume bar" model="111" textModel="112" />
+          <label id="12" text="" model="113" />
         </components>
       </hmiState>
     </hmiStates>

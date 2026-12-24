@@ -1,5 +1,5 @@
 #!/bin/ksh
-# shows the cic-tools menu on the iDrive screen while the stick is in and runs what is picked in it
+# shows the menu while the stick is in and runs what is picked
 . "$APP/common.sh"
 # the CIC's /tmp holds no folders, so these are files side by side
 T=${CICTOOLS_MENU_FILES:-/tmp/cictools-menu}
@@ -7,7 +7,7 @@ POLL=${MENU_POLL:-1}
 KNOWN=0
 OTHER=1
 
-# what the menu shows, one fact per line; the menu only reads it at the start and after done is there
+# what the menu shows, one fact per line
 facts() {
  {
   v=
@@ -64,7 +64,7 @@ run() {
  flush
 }
 
-# the last boot log of the installed apps comes back on the stick, to read on a computer
+# the last boot log, to read on a computer
 [ -f "$BASE/boot.txt" ] && cp "$BASE/boot.txt" "$APP/boot.txt"
 rm -f "$T" "$T".*
 facts

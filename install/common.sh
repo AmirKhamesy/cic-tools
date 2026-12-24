@@ -1,11 +1,11 @@
-# paths and helpers shared by install and uninstall (sourced, run by the stick launcher with USB and APP set)
+# paths and helpers shared by install, uninstall and the menu
 PATH=$PATH:/proc/boot:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/opt/bin
 export PATH
 umask 022
 R=${CICTOOLS_ROOT:-}
 BASE=$R/mnt/hbdebug/cic-tools
 STATE=$BASE/state
-# HmiMain loads every plugin folder here at boot, ours only starts start.sh
+# HmiMain loads every plugin folder here at boot
 PLUGINS=$R/mnt/EFS_RO/Hmi/data/ro/Plugins
 PLUGIN=$PLUGINS/CTL
 PLUGIN_FILES="CicTools.so CicTools.xml CicTools.manifest"

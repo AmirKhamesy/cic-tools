@@ -68,7 +68,7 @@ make_stick() {
  A=$STICK/APPS
  mkdir -p "$A/install" "$A/uninstall" "$A/volume"
  cp install.sh "$A/install/run.sh"
- cp common.sh start.sh CicTools.manifest CicTools.xml "$A/install/"
+ cp common.sh start.sh switch.sh CicTools.manifest CicTools.xml "$A/install/"
  echo "plugin $2" > "$A/install/CicTools.so"
  cp uninstall.sh "$A/uninstall/run.sh"
  cp common.sh "$A/uninstall/"
@@ -173,6 +173,10 @@ boot() {
  : > "$ROOT/tmp/cictools-plugin-ran"
  (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" HMI_WAIT=0 SETTLE=0 GOOD_AFTER=0 "$@" /bin/ksh "$BASE/start.sh") > /dev/null 2>&1
  return 0
+}
+
+switch() {
+ env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" $SH "$BASE/switch.sh" "$@" > /dev/null 2>&1
 }
 
 starts() {
@@ -562,6 +566,54 @@ suite() {
  run_menu "install volume" FAKE_REMOTE_HMI=vNICHT_AKTIV
  ok saw done 1
  ok nothing_installed
+ NAME="page tries"
+ new_cic
+ run_menu "install volume"
+ ok test "$(cat "$BASE/state/menu")" = 3
+ echo 1 > "$BASE/state/menu"
+ boot
+ NAME="  come back after a good start"
+ ok test "$(cat "$BASE/state/menu")" = 3
+ echo 1 > "$BASE/state/menu"
+ boot CRASH_HMI=1
+ NAME="  but not after a crash"
+ ok test "$(cat "$BASE/state/menu")" = 1
+ : > "$ROOT/hmi-up"
+ rm -f "$BASE/state/starting" "$BASE/state/retry" "$BASE/state/held"
+ echo x > "$BASE/state/menu"
+ boot
+ NAME="  and not once held off"
+ ok test "$(cat "$BASE/state/menu")" = x
+ run_menu "install volume"
+ NAME="  until install runs again"
+ ok test "$(cat "$BASE/state/menu")" = 3
+ NAME="switch refuses an unknown app"
+ no switch nothing off
+ no switch volume
+ before=$(starts)
+ NAME="switch off stops the app and keeps it off"
+ sleep 30 & fake=$!
+ echo $fake > "$ROOT/tmp/volume.pid"
+ : > "$ROOT/tmp/volume.log"
+ (while kill -0 $fake 2>/dev/null; do sleep 0.1; done; rm -f "$ROOT/tmp/volume.pid") &
+ ok switch volume off
+ wait $fake 2>/dev/null
+ ok test -f "$BASE/apps/volume/off"
+ no test -e "$ROOT/tmp/volume.log"
+ boot
+ ok test "$(starts)" = "$before"
+ NAME="switch on starts it now and at every start"
+ ok switch volume on
+ no test -e "$BASE/apps/volume/off"
+ ok test "$(starts)" = $((before + 1))
+ no test -e "$ROOT/tmp/cictools-switch"
+ boot
+ ok test "$(starts)" = $((before + 2))
+ NAME="switch on leaves a running app alone"
+ echo 1 > "$ROOT/tmp/volume.pid"
+ ok switch volume on
+ ok test "$(starts)" = $((before + 2))
+ rm -f "$ROOT/tmp/volume.pid"
  NAME="menu uninstall"
  run_menu "install volume"
  run_menu "uninstall"

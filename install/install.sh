@@ -1,9 +1,9 @@
 #!/bin/ksh
-# installs the apps on the stick to the hard disk and a small plugin that starts them at every boot of the iDrive
-# running it again with a newer release updates them and keeps settings and logs
+# installs or updates the apps and the plugin that starts them, keeps settings and logs
 . "$APP/common.sh"
-TOOLS="start.sh vercheck"
+TOOLS="start.sh switch.sh vercheck"
 MARGIN_KB=1024
+PAGE_TRIES=3
 FLASH_MARGIN_KB=128
 KNOWN=0
 OTHER=1
@@ -47,7 +47,7 @@ free_kb() {
  [ -n "$FREE" ] || refuse "free space of $1 unknown"
 }
 
-# copies a file next to its place, checks it, then swaps it in
+# copies next to the old file, checks it, then swaps it in
 put() {
  if cmp -s "$1" "$2" 2>/dev/null; then
   log "same: $2"
@@ -193,6 +193,7 @@ reset_guard() {
  put "$APP/version" "$BASE/version" 644
  make_dir "$STATE"
  rm -f "$STATE/held" "$STATE/starting" "$STATE/retry"
+ echo $PAGE_TRIES > "$STATE/menu"
  rm -f "$BASE/updating"
  flush
  [ -f "$BASE/updating" ] && give_up "could not clear $BASE/updating"
