@@ -68,7 +68,7 @@ make_stick() {
  A=$STICK/APPS
  mkdir -p "$A/install" "$A/uninstall" "$A/volume"
  cp install.sh "$A/install/run.sh"
- cp common.sh start.sh switch.sh CicTools.manifest CicTools.xml "$A/install/"
+ cp common.sh start.sh switch.sh open.sh CicTools.manifest CicTools.xml "$A/install/"
  echo "plugin $2" > "$A/install/CicTools.so"
  cp uninstall.sh "$A/uninstall/run.sh"
  cp common.sh "$A/uninstall/"
@@ -173,6 +173,11 @@ boot() {
  : > "$ROOT/tmp/cictools-plugin-ran"
  (cd / && env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" HMI_WAIT=0 SETTLE=0 GOOD_AFTER=0 "$@" /bin/ksh "$BASE/start.sh") > /dev/null 2>&1
  return 0
+}
+
+open_menu() {
+ env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" CICTOOLS_MENU_FILES="$W/menu" MENU_POLL=0.05 MENU_PICK= MENU_SEEN="$W/seen" \
+  $SH "$BASE/open.sh" > /dev/null 2>&1
 }
 
 switch() {
@@ -618,6 +623,23 @@ suite() {
  ok switch volume classic
  no test -e "$BASE/apps/volume/modern"
  no test -e "$ROOT/tmp/volume.modern"
+ NAME="the CIC Tools page opens the stick's menu"
+ cp "$STICK/APPS/install/menu.sh" "$STICK/APPS/install/run.sh"
+ rm -f "$W/seen".*
+ ok open_menu
+ ok saw before "stick 0.1.0"
+ NAME="  only once at a time"
+ rm -f "$W/seen".*
+ echo $$ > "$W/menu.pid"
+ ok open_menu
+ no test -e "$W/seen.before"
+ NAME="  also after a menu that stopped early"
+ echo 999999 > "$W/menu.pid"
+ ok open_menu
+ ok test -f "$W/seen.before"
+ NAME="  not without the stick's menu"
+ rm "$STICK/APPS/install/run.sh"
+ no open_menu
  NAME="switch on leaves a running app alone"
  echo 1 > "$ROOT/tmp/volume.pid"
  ok switch volume on

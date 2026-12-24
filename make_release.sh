@@ -21,7 +21,7 @@ I=$D/APPS/install
 U=$D/APPS/uninstall
 mkdir -p "$I" "$U"
 cp install/menu.sh "$I/run.sh"
-cp install/install.sh install/uninstall.sh install/common.sh install/start.sh install/switch.sh install/CicTools.manifest install/CicTools.xml "$I/"
+cp install/install.sh install/uninstall.sh install/common.sh install/start.sh install/switch.sh install/open.sh install/CicTools.manifest install/CicTools.xml "$I/"
 cp out/vercheck/vercheck out/plugin/CicTools.so out/menu/menu "$I/"
 echo "$V" > "$I/version"
 # uninstall without the menu, off until the owner deletes its off file

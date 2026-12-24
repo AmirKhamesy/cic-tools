@@ -4,6 +4,7 @@
     <actions>
       <raAction id="101" />
       <raAction id="102" />
+      <raAction id="103" />
     </actions>
     <models>
       <raBoolModel id="111" value="FALSE" />
@@ -11,12 +12,14 @@
       <raDataModel id="113" />
       <raBoolModel id="114" value="FALSE" />
       <raDataModel id="115" />
+      <raDataModel id="116" />
     </models>
     <hmiStates>
       <hmiState id="10" text="CIC Tools">
         <components>
           <radiobutton id="11" action="101" text="Volume bar" model="111" textModel="112" />
           <radiobutton id="13" action="102" text="Modern look" model="114" textModel="115" />
+          <button id="14" action="103" text="Open USB menu" model="116" />
           <label id="12" text="" model="113" />
         </components>
       </hmiState>

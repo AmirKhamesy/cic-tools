@@ -2,6 +2,8 @@
 #define BASE "/mnt/hbdebug/cic-tools"
 #define SCRIPT BASE "/start.sh"
 #define SWITCH BASE "/switch.sh"
+#define OPEN BASE "/open.sh"
+#define STICK_MENU "/fs/usb0/APPS/install/run.sh"
 #define VERSION_FILE BASE "/version"
 #define VOLUME_OFF BASE "/apps/volume/off"
 #define VOLUME_MODERN BASE "/apps/volume/modern"
@@ -28,8 +30,8 @@
 #define APP_BYTES 512 /* more than BMW's PluginApp needs */
 
 /* the numbers in CicTools.xml */
-enum { PAGE = 10, SWITCH_VOLUME = 101, SWITCH_LOOK = 102 };
-enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, MODERN_ON = 114, MODERN_TEXT = 115 };
+enum { PAGE = 10, SWITCH_VOLUME = 101, SWITCH_LOOK = 102, OPEN_MENU = 103 };
+enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, MODERN_ON = 114, MODERN_TEXT = 115, OPEN_TEXT = 116 };
 #define ON_FOCUS 1
 
 int access(const char *path, int mode);
@@ -178,6 +180,14 @@ static void show_version(void *app)
     bmw.set_text(app, VERSION_TEXT, text);
 }
 
+static int stick_there(void *app)
+{
+    int there = access(STICK_MENU, EXISTS) == 0;
+
+    bmw.set_text(app, OPEN_TEXT, there ? "Open USB menu" : "Plug in the USB stick to update");
+    return there;
+}
+
 static int on_page(void *app, const void *parcel)
 {
     volume_on = access(VOLUME_OFF, EXISTS) != 0;
@@ -186,6 +196,7 @@ static int on_page(void *app, const void *parcel)
     bmw.set_bool(app, VOLUME_ON, volume_on);
     bmw.set_text(app, MODERN_TEXT, "Modern look");
     bmw.set_bool(app, MODERN_ON, modern_on);
+    stick_there(app);
     show_version(app);
     return 1;
 }
@@ -213,6 +224,15 @@ static int on_switch_look(void *app, const void *parcel)
     return 1;
 }
 
+static int on_open_menu(void *app, const void *parcel)
+{
+    static char *argv[] = { "ksh", OPEN, 0 };
+
+    if (stick_there(app))
+        run_script(argv);
+    return 1;
+}
+
 static void *make_page(void *dispatcher, const char *name, const void *dependencies, const void *parameters)
 {
     void *string[4] = { 0 };
@@ -231,6 +251,8 @@ static void *make_page(void *dispatcher, const char *name, const void *dependenc
     bmw.on_action(app, SWITCH_VOLUME, &to);
     to.call = on_switch_look;
     bmw.on_action(app, SWITCH_LOOK, &to);
+    to.call = on_open_menu;
+    bmw.on_action(app, OPEN_MENU, &to);
     return app;
 }
 

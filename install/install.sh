@@ -1,7 +1,7 @@
 #!/bin/ksh
 # installs or updates the apps and the plugin that starts them, keeps settings and logs
 . "$APP/common.sh"
-TOOLS="start.sh switch.sh vercheck"
+TOOLS="start.sh switch.sh open.sh vercheck"
 MARGIN_KB=1024
 PAGE_TRIES=3
 FLASH_MARGIN_KB=128

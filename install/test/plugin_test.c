@@ -35,9 +35,9 @@ char **m_environ = fake_env;
 static int script_there = 1, null_opens = 1, mark_opens = 1, marked, mark_closed, spawns, closed = -1;
 static char tries, *missing = "";
 static int synced, sync_works = 1, volume_off, open_files, apps_made, destroyed;
-static int modern_there, modern_shown, bool_model, bool_value, first_new_after_sync;
-static char volume_text[32], modern_text[32], version_text[32], app_name[32];
-static struct delegate focus, press, press_look;
+static int stick_in, modern_there, modern_shown, bool_model, bool_value, first_new_after_sync;
+static char volume_text[32], modern_text[32], open_text[32], version_text[32], app_name[32];
+static struct delegate focus, press, press_look, press_open;
 static unsigned int focus_page, focus_event, press_action;
 static const char *spawn_path;
 static int spawn_count, spawn_fds[STD_FDS];
@@ -48,8 +48,9 @@ static char *const *spawn_argv, *const *spawn_envp;
 int m_access(const char *path, int mode)
 {
     if (!strcmp(path, VOLUME_OFF)) return volume_off ? 0 : -1;
+    if (!strcmp(path, STICK_MENU)) return stick_in ? 0 : -1;
     if (!strcmp(path, VOLUME_MODERN)) return modern_there ? 0 : -1;
-    return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH)) && mode == READABLE ? 0 : -1;
+    return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH) || !strcmp(path, OPEN)) && mode == READABLE ? 0 : -1;
 }
 int m_read(int fd, void *to, unsigned int n)
 {
@@ -74,12 +75,12 @@ static void f_app(void *app, void *d, void *name, const void *dep, const void *p
     *(void **)app = app_functions;
     snprintf(app_name, sizeof app_name, "%s", *(const char **)name);
 }
-static void f_action(void *app, unsigned int a, const struct delegate *to) { if (a == SWITCH_LOOK) { press_look = *to; return; } press_action = a; press = *to; }
+static void f_action(void *app, unsigned int a, const struct delegate *to) { if (a == OPEN_MENU) { press_open = *to; return; } if (a == SWITCH_LOOK) { press_look = *to; return; } press_action = a; press = *to; }
 static void f_event(void *app, unsigned int p, unsigned int e, const struct delegate *to) { focus_page = p; focus_event = e; focus = *to; }
 static void f_bool(void *app, unsigned int m, int on) { if (m == MODERN_ON) { modern_shown = on; return; } bool_model = m; bool_value = on; }
 static void f_text(void *app, unsigned int m, const char *t)
 {
-    snprintf(m == VOLUME_TEXT ? volume_text : m == MODERN_TEXT ? modern_text : version_text, 32, "%s", t);
+    snprintf(m == VOLUME_TEXT ? volume_text : m == MODERN_TEXT ? modern_text : m == OPEN_TEXT ? open_text : version_text, 32, "%s", t);
 }
 void *m_dlsym(void *lib, const char *name)
 {
@@ -202,6 +203,11 @@ int main(int argc, char **argv)
         check(spawns == 4 && modern_shown == 1 && !strcmp(asked, "modern"), "a press picks the modern look");
         press_look.call(press_look.object, 0);
         check(spawns == 5 && !modern_shown && !strcmp(asked, "classic"), "another press goes back");
+        press_open.call(press_open.object, 0);
+        check(spawns == 5 && !strcmp(open_text, "Plug in the USB stick to update"), "asks for the stick when it is not in");
+        stick_in = 1;
+        press_open.call(press_open.object, 0);
+        check(spawns == 6 && !strcmp(spawn_argv[1], OPEN) && !strcmp(open_text, "Open USB menu"), "opens the stick's menu when it is in");
         modern_there = 1;
         volume_off = 1;
         focus.call(focus.object, 0);

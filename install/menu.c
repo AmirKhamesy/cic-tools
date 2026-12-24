@@ -85,6 +85,7 @@ static int starts_with(const char *s, const char *p)
 #define C_COPY 0x44u /* points to the controller's own copy of the knob position, at +0x22 */
 #define COPY_POS 0x22u
 #define T_POS 0x84u /* count byte, then the position at +0x86 */
+#define PAIR 0x94u /* from the turns to the presses, side by side in memory */
 #define P_COUNT 0x84u
 #define P_STATE 0x88u /* 1 pressed, 0 let go */
 #define P_FIELD 0x90u /* 0x1e the knob, 0 the keys around it */
@@ -175,7 +176,11 @@ static void find_knob(void)
         }
     }
     LOG("searched %u KB: %d controllers, %d turns, %d presses\n", total >> 10, nfound[0], nfound[1], nfound[2]);
-    if (!nfound[2]) return;
+    /* stray copies of these first words exist, only the real turns and presses are a pair */
+    for (b = n = 0; b < nfound[1]; ++b)
+        for (a = 0; a < nfound[2]; ++a)
+            if (found[2][a] == found[1][b] + PAIR) { found[1][n++] = found[1][b]; break; }
+    nfound[1] = n;
     for (a = 0; a < nfound[0]; ++a)
         for (b = 0; b < nfound[1]; ++b) {
             unsigned c = found[0][a], t = found[1][b], md, copy, pos;
@@ -185,7 +190,7 @@ static void find_knob(void)
             pos = word(t + T_POS, &ok) >> 16;
             LOG("controller 0x%x mode %u, turns 0x%x position %u\n", c, md, t, pos);
             if (!ok || md < 3 || md > 5 || (copy & 1) || (word(copy - 2, &ok) >> 16) != pos || !ok) continue;
-            ctl = c; turns = t; copy_at = copy; presses = found[2][0];
+            ctl = c; turns = t; copy_at = copy; presses = t + PAIR;
             LOG("knob: controller 0x%x, turns 0x%x, presses 0x%x\n", ctl, turns, presses);
             return;
         }
@@ -195,7 +200,7 @@ static void find_knob(void)
         ok = 1;
         md = word(found[0][a] + C_MODE, &ok);
         if (!ok || md < 3 || md > 5) continue;
-        ctl = found[0][a]; turns = found[1][0]; presses = found[2][0]; copy_at = 0;
+        ctl = found[0][a]; turns = found[1][0]; presses = turns + PAIR; copy_at = 0;
         LOG("knob: controller 0x%x, turns 0x%x, presses 0x%x, its position copy not found\n", ctl, turns, presses);
         return;
     }
@@ -573,7 +578,7 @@ static void build_rows(void)
     for (i = 0; i < f.napps; ++i) {
         char name[24];
         upper(name, f.app[i]);
-        sprintf(row_text[nrows], "%s", name);
+        sprintf(row_text[nrows], "%s", same_text(name, "VOLUME") ? "VOLUME BAR" : name);
         row_kind[nrows] = ROW_APP; row_app[nrows] = i; row_on[nrows] = 1; ++nrows;
     }
     if (!f.installed[0]) sprintf(row_text[nrows], "INSTALL %s", f.stick);
@@ -616,14 +621,14 @@ static void tick_box(int x, int y, int on) /* a frame, filled orange when picked
     if (on) { color(AMBER); box(x + m, y + m, t - 2 * m, t - 2 * m); }
 }
 
-static void draw_rows(void)
+static void draw_rows(int top, int bottom)
 {
     int i, gap, h, wide = W - 2 * lay->left, th = line_h(lay->body);
-    gap = (lay->foot_y - 8 - lay->rows_top) / (nrows ? nrows : 1);
+    gap = (bottom - top) / (nrows ? nrows : 1);
     if (gap > lay->row_step) gap = lay->row_step;
     h = gap - 6;
     for (i = 0; i < nrows; ++i) {
-        int y = lay->rows_top + i * gap;
+        int y = top + i * gap;
         if (i == focus) {
             color(FOCUS_EDGE); box(lay->left - 12, y, wide + 24, h);
             color(AMBER); box(lay->left - 10, y + 2, wide + 20, h - 4);
@@ -655,7 +660,8 @@ static void draw_main(void)
     else if (f.installed[0]) { sprintf(s, "%s, NOT STARTED AT BOOT", f.installed); status_row(2, "ON THE CIC", s, AMBER); }
     else status_row(2, "ON THE CIC", "NOT INSTALLED", INK);
     color(RULE); box(lay->left, lay->rule2, W - 2 * lay->left, 2);
-    draw_rows();
+    text(lay->left, lay->rule2 + 10, lay->small, DIM, "SELECT WHAT TO INSTALL", W - 2 * lay->left);
+    draw_rows(lay->rule2 + 20 + line_h(lay->small), H - 12);
 }
 
 static void draw_starting(void)
@@ -701,7 +707,7 @@ static void draw_result(void)
     title(t, result == 0 ? INK : BAD, 0);
     if (nrows) {
         text(lay->left, lay->status_y, lay->body, INK, "RESTART FOR THE CHANGES TO TAKE EFFECT", W - 2 * lay->left);
-        draw_rows();
+        draw_rows(lay->rows_top, lay->foot_y);
         return;
     }
     draw_log();
@@ -957,10 +963,10 @@ static void run_menu(void *disp)
         if (knob == 0 && (turned || pressed || back)) last_input = now;
         if (screen == MAIN) {
             if (knob < 0 || back || now - last_input > IDLE_S) { LOG("%ld s closed: %s\n", now - started, knob < 0 ? "knob gone" : back ? "back" : "idle"); return; }
-            if (turned) { move_focus(turned); want(lay->rule2 + 2, BODY_BOTTOM); }
+            if (turned) { move_focus(turned); want(lay->rule2 + 2, H); }
             if (pressed) {
                 if (pick()) { LOG("%ld s closed\n", now - started); return; }
-                if (screen == WORKING) want(0, H); else want(lay->rule2 + 2, BODY_BOTTOM);
+                if (screen == WORKING) want(0, H); else want(lay->rule2 + 2, H);
             }
         } else if (screen == WORKING) {
             int rc = answer();

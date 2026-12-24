@@ -66,7 +66,10 @@ run() {
 
 # the last boot log, to read on a computer
 [ -f "$BASE/boot.txt" ] && cp "$BASE/boot.txt" "$APP/boot.txt"
+# the launcher and the CIC Tools page can both start it
+[ -f "$T.pid" ] && kill -0 "$(cat "$T.pid")" 2> /dev/null && exit 0
 rm -f "$T" "$T".*
+echo $$ > "$T.pid"
 facts
 cp "$APP/menu" "$T" && chmod 755 "$T" || exit 1
 "$T" "$T" "$APP/menu.txt" "$R"/proc/[0-9]* < /dev/null &

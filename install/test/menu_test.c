@@ -13,8 +13,20 @@ void m_sync(void) { ++syncs; }
 int m_reboot(void) { synced_first = syncs == 2; ++reboots; return reboot_fails ? -1 : 0; }
 
 int open64(const char *p, int f, ...) { return -1; }
-long long lseek64(int fd, long long at, int from) { return -1; }
-int devctl(int fd, int c, void *d, unsigned n, int *r) { return -1; }
+extern long long lseek(int, long long, int);
+extern int mkstemp(char *);
+long long lseek64(int fd, long long at, int from) { return lseek(fd, at, from); }
+
+#define MEMORY 0x10000u
+#define MEMORY_SIZE 0x10000u
+int devctl(int fd, int c, void *d, unsigned n, int *r) /* one area of HmiMain's own memory */
+{
+    unsigned *m = d;
+    m[0] = MEMORY; m[2] = MEMORY_SIZE; m[4] = 0x302;
+    *r = 1;
+    return 0;
+}
+static void put(unsigned at, unsigned value) { poke(at, &value, 4); }
 int gf_dev_attach(void **d, const char *n, void *i) { return -1; }
 void gf_dev_detach(void *d) {}
 int gf_display_attach(void **d, void *v, unsigned n, void *i) { return -1; }
@@ -49,6 +61,29 @@ static void check(int ok, const char *what)
     fails += !ok;
 }
 
+#define STRAY 0x11000u
+#define REAL_CONTROLLER 0x14000u
+#define REAL_TURNS 0x18000u
+
+static void fill_memory(int with_pair) /* a stray copy of the three first words, then the real ones */
+{
+    char name[] = "/tmp/menu-test.XXXXXX";
+    as = mkstemp(name);
+    unlink(name);
+    put(MEMORY + MEMORY_SIZE - 4, 0);
+    put(STRAY, CONTROLLER); put(STRAY + 4, TURNS); put(STRAY + 8, PRESSES);
+    put(REAL_CONTROLLER, CONTROLLER); put(REAL_CONTROLLER + C_MODE, 3);
+    put(REAL_TURNS, TURNS);
+    if (with_pair) put(REAL_TURNS + PAIR, PRESSES);
+    ctl = turns = presses = 0;
+}
+
+static void press_knob(void)
+{
+    unsigned real = REAL_TURNS + PAIR;
+    put(real + P_FIELD, FIELD_KNOB); put(real + P_BITS, 1); put(real + P_STATE, 1); put(real + P_COUNT, 1);
+}
+
 static void show_result(int kind, int rc)
 {
     working_on = kind;
@@ -62,6 +97,27 @@ int main(void)
     mine = 0;
     W = lay->w;
     H = lay->h;
+    fill_memory(1);
+    find_knob();
+    check(ctl == REAL_CONTROLLER && turns == REAL_TURNS && presses == REAL_TURNS + PAIR, "finds the real knob next to a stray copy");
+    {
+        int turned, pressed, back;
+        take_knob();
+        press_knob();
+        check(read_knob(&turned, &pressed, &back) == 0 && pressed && !back, "a press is seen");
+        give_knob_back();
+    }
+    close(as);
+    fill_memory(0);
+    find_knob();
+    check(!ctl, "without a real pair it does not take the knob");
+    close(as);
+    as = -1;
+
+    f.napps = 1;
+    sprintf(f.app[0], "volume");
+    build_rows();
+    check(same_text(row_text[0], "VOLUME BAR"), "the volume tool is called volume bar");
     show_result(ROW_INSTALL, 0);
     check(nrows == 2 && row_kind[focus] == ROW_RESTART && row_kind[1] == ROW_BACK, "a finished install offers restart and back");
     move_focus(1);
