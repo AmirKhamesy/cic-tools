@@ -35,18 +35,20 @@ char **m_environ = fake_env;
 static int script_there = 1, null_opens = 1, mark_opens = 1, marked, mark_closed, spawns, closed = -1;
 static char tries, *missing = "";
 static int synced, sync_works = 1, volume_off, open_files, apps_made, destroyed;
-static int bool_model, bool_value, first_new_after_sync;
-static char volume_text[32], version_text[32], app_name[32];
-static struct delegate focus, press;
+static int modern_there, modern_shown, bool_model, bool_value, first_new_after_sync;
+static char volume_text[32], modern_text[32], version_text[32], app_name[32];
+static struct delegate focus, press, press_look;
 static unsigned int focus_page, focus_event, press_action;
 static const char *spawn_path;
 static int spawn_count, spawn_fds[STD_FDS];
 static struct inheritance spawn_how;
+static const char *asked;
 static char *const *spawn_argv, *const *spawn_envp;
 
 int m_access(const char *path, int mode)
 {
     if (!strcmp(path, VOLUME_OFF)) return volume_off ? 0 : -1;
+    if (!strcmp(path, VOLUME_MODERN)) return modern_there ? 0 : -1;
     return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH)) && mode == READABLE ? 0 : -1;
 }
 int m_read(int fd, void *to, unsigned int n)
@@ -72,12 +74,12 @@ static void f_app(void *app, void *d, void *name, const void *dep, const void *p
     *(void **)app = app_functions;
     snprintf(app_name, sizeof app_name, "%s", *(const char **)name);
 }
-static void f_action(void *app, unsigned int a, const struct delegate *to) { press_action = a; press = *to; }
+static void f_action(void *app, unsigned int a, const struct delegate *to) { if (a == SWITCH_LOOK) { press_look = *to; return; } press_action = a; press = *to; }
 static void f_event(void *app, unsigned int p, unsigned int e, const struct delegate *to) { focus_page = p; focus_event = e; focus = *to; }
-static void f_bool(void *app, unsigned int m, int on) { bool_model = m; bool_value = on; }
+static void f_bool(void *app, unsigned int m, int on) { if (m == MODERN_ON) { modern_shown = on; return; } bool_model = m; bool_value = on; }
 static void f_text(void *app, unsigned int m, const char *t)
 {
-    snprintf(m == VOLUME_TEXT ? volume_text : version_text, 32, "%s", t);
+    snprintf(m == VOLUME_TEXT ? volume_text : m == MODERN_TEXT ? modern_text : version_text, 32, "%s", t);
 }
 void *m_dlsym(void *lib, const char *name)
 {
@@ -123,6 +125,7 @@ int m_spawn(const char *path, int count, const int map[], const void *how, char 
     memcpy(spawn_fds, map, sizeof spawn_fds);
     memcpy(&spawn_how, how, sizeof spawn_how);
     spawn_argv = argv;
+    asked = argv[2] ? argv[3] : "";
     spawn_envp = envp;
     return 123;
 }
@@ -194,9 +197,16 @@ int main(int argc, char **argv)
         check(spawns == 2 && !strcmp(spawn_path, SHELL) && !bool_value, "a press turns it off");
         press.call(press.object, 0);
         check(spawns == 3 && bool_value == 1, "another press turns it on");
+        check(!modern_shown && !strcmp(modern_text, "Modern look"), "the page offers the modern look, off");
+        press_look.call(press_look.object, 0);
+        check(spawns == 4 && modern_shown == 1 && !strcmp(asked, "modern"), "a press picks the modern look");
+        press_look.call(press_look.object, 0);
+        check(spawns == 5 && !modern_shown && !strcmp(asked, "classic"), "another press goes back");
+        modern_there = 1;
         volume_off = 1;
         focus.call(focus.object, 0);
         check(bool_value == 0, "the page shows it off when it was turned off");
+        check(modern_shown == 1, "and the modern look when it was picked");
         check(open_files == 0, "no file left open");
         pluginAppInfo.destroy(app);
         check(destroyed == 1, "destroy frees the page");

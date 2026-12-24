@@ -4,6 +4,7 @@
 #define SWITCH BASE "/switch.sh"
 #define VERSION_FILE BASE "/version"
 #define VOLUME_OFF BASE "/apps/volume/off"
+#define VOLUME_MODERN BASE "/apps/volume/modern"
 #define TRIES BASE "/state/menu" /* starts left to try the page */
 #define SHELL "/bin/ksh"
 #define NULL_DEVICE "/dev/null"
@@ -27,7 +28,8 @@
 #define APP_BYTES 512 /* more than BMW's PluginApp needs */
 
 /* the numbers in CicTools.xml */
-enum { PAGE = 10, SWITCH_VOLUME = 101, VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113 };
+enum { PAGE = 10, SWITCH_VOLUME = 101, SWITCH_LOOK = 102 };
+enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, MODERN_ON = 114, MODERN_TEXT = 115 };
 #define ON_FOCUS 1
 
 int access(const char *path, int mode);
@@ -76,7 +78,7 @@ static struct {
     void (*set_text)(void *app, unsigned int model, const char *text);
 } bmw;
 
-static int started, volume_on;
+static int started, volume_on, modern_on;
 
 static void mark(const char *path)
 {
@@ -179,20 +181,35 @@ static void show_version(void *app)
 static int on_page(void *app, const void *parcel)
 {
     volume_on = access(VOLUME_OFF, EXISTS) != 0;
+    modern_on = access(VOLUME_MODERN, EXISTS) == 0;
     bmw.set_text(app, VOLUME_TEXT, "Volume bar");
     bmw.set_bool(app, VOLUME_ON, volume_on);
+    bmw.set_text(app, MODERN_TEXT, "Modern look");
+    bmw.set_bool(app, MODERN_ON, modern_on);
     show_version(app);
     return 1;
 }
 
+static void switch_volume(char *to)
+{
+    char *argv[] = { "ksh", SWITCH, "volume", to, 0 };
+
+    run_script(argv);
+}
+
 static int on_switch_volume(void *app, const void *parcel)
 {
-    char *argv[] = { "ksh", SWITCH, "volume", 0, 0 };
-
     volume_on = !volume_on;
-    argv[3] = volume_on ? "on" : "off";
-    run_script(argv);
+    switch_volume(volume_on ? "on" : "off");
     bmw.set_bool(app, VOLUME_ON, volume_on);
+    return 1;
+}
+
+static int on_switch_look(void *app, const void *parcel)
+{
+    modern_on = !modern_on;
+    switch_volume(modern_on ? "modern" : "classic");
+    bmw.set_bool(app, MODERN_ON, modern_on);
     return 1;
 }
 
@@ -212,6 +229,8 @@ static void *make_page(void *dispatcher, const char *name, const void *dependenc
     bmw.on_event(app, PAGE, ON_FOCUS, &to);
     to.call = on_switch_volume;
     bmw.on_action(app, SWITCH_VOLUME, &to);
+    to.call = on_switch_look;
+    bmw.on_action(app, SWITCH_LOOK, &to);
     return app;
 }
 

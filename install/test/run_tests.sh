@@ -609,6 +609,15 @@ suite() {
  no test -e "$ROOT/tmp/cictools-switch"
  boot
  ok test "$(starts)" = $((before + 2))
+ NAME="the look is kept, also after an update"
+ ok switch volume modern
+ ok test -f "$ROOT/tmp/volume.modern"
+ ok test "$(starts)" = $((before + 2))
+ run_menu "install volume"
+ ok test -f "$BASE/apps/volume/modern"
+ ok switch volume classic
+ no test -e "$BASE/apps/volume/modern"
+ no test -e "$ROOT/tmp/volume.modern"
  NAME="switch on leaves a running app alone"
  echo 1 > "$ROOT/tmp/volume.pid"
  ok switch volume on

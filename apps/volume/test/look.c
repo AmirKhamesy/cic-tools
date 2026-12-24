@@ -53,7 +53,8 @@ static void save_screen(const char *dir, const char *name, unsigned top, unsigne
     for (y = 0; y < H; ++y)
         for (x = 0; x < W; ++x) {
             int bx = x - (RIGHT - BW + 1), by = y - (BOTTOM - BH + 1);
-            unsigned c = bx >= 0 && bx < BW && by >= 0 && by < BH ? pixel(bx, by) : mix(top, bottom, y, H - 1);
+            unsigned c = bx >= 0 && bx < BW && by >= 0 && by < BH ? pixel(bx, by) : CLEAR;
+            if (c == CLEAR) c = mix(top, bottom, y, H - 1);
             fputc(c >> 16 & 255, f); fputc(c >> 8 & 255, f); fputc(c & 255, f);
         }
     fclose(f);
@@ -70,6 +71,13 @@ static int fills(int v, int m) /* the fill is as long as the volume says */
 {
     draw(v, m);
     return filled() == FILL_W * v / V_TOP;
+}
+
+static int line_filled(void) /* pixels fully in the modern fill, along its middle row */
+{
+    int x, n = 0;
+    for (x = LINE_X; x < LINE_X + LINE_W; ++x) n += pixel(x, LINE_Y + LINE_H / 2) == (muted ? LINE_MUTED : LINE_FILL);
+    return n;
 }
 
 static double light(unsigned c) /* relative luminance, as WCAG counts it */
@@ -131,6 +139,15 @@ int main(int argc, char **argv)
         save_screen(argv[1], "screen", MENU_TOP, MENU_BOTTOM);
         save_screen(argv[1], "screen-camera", CAMERA_TOP, CAMERA_BOTTOM);
         drop();
+        modern = 1;
+        if (claim(0, 7, 0) != 0) return 1;
+        save(argv[1], "modern-1", 1, 0);
+        save(argv[1], "modern-18", 18, 0);
+        save(argv[1], "modern-62", 62, 0);
+        save(argv[1], "modern-18-muted", 18, 1);
+        save_screen(argv[1], "modern-screen", MENU_TOP, MENU_BOTTOM);
+        save_screen(argv[1], "modern-screen-camera", CAMERA_TOP, CAMERA_BOTTOM);
+        drop();
         return 0;
     }
     ok &= check(fills(0, 0) && filled() == 0, "volume 0 fills nothing");
@@ -144,6 +161,21 @@ int main(int argc, char **argv)
     ok &= check(fill_contrast(0) >= 3 && fill_contrast(1) >= 3, what);
     sprintf(what, "icon against the panel %.1f, muted %.1f (4.5 needed)", icon_contrast(INK), icon_contrast(INK_MUTED));
     ok &= check(icon_contrast(INK) >= 4.5 && icon_contrast(INK_MUTED) >= 4.5, what);
+    drop();
+
+    modern = 1;
+    if (claim(0, 7, 0) != 0) return 1;
+    draw(0, 0);
+    ok &= check(line_filled() == 0, "modern: volume 0 fills nothing");
+    draw(1, 0);
+    ok &= check(line_filled() > 0, "modern: volume 1 shows a sliver");
+    draw(31, 0);
+    ok &= check(dist(line_filled() * 2, LINE_W) <= LINE_H + 2, "modern: volume 31 fills half");
+    draw(62, 0);
+    ok &= check(dist(line_filled(), LINE_W) <= 2, "modern: volume 62 fills the whole track");
+    ok &= check(pixel(0, 0) == CLEAR && pixel(BW - 1, BH - 1) == CLEAR && pixel(BW / 2, 0) != CLEAR, "modern: only the corners are clear");
+    ok &= check(RIGHT - BW + 1 == W - 1 - RIGHT && BW >= W * 3 / 4, "modern: centered over most of the width");
+    ok &= check(contrast(LINE_FILL, LINE) >= 3 && contrast(LINE_MUTED, LINE) >= 3, "modern: the fill stands out, muted too");
     drop();
     gf_dev_detach(0);
     return !ok;

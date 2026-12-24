@@ -7,7 +7,8 @@ Tested on an F30 with CIC High.
 
 ## Tools
 
-- **volume**: shows the current volume at the bottom right of the screen, on top of the BMW menus and CarPlay.
+- **volume**: shows the current volume on top of the BMW menus and CarPlay, as a small panel at the bottom right or as a
+  wide modern bar at the bottom.
 
 ## Use
 
@@ -32,7 +33,8 @@ these tools know, or if there is not enough room. `CICTOOLS.TXT` on the stick sa
 If a start is cut short twice in a row, or the iDrive has a problem right after a start, the tools stop starting by
 themselves until you install again.
 
-The plugin also adds a CIC Tools page to the iDrive's Multimedia menu, where the volume bar can be turned on and off.
+The plugin also adds a CIC Tools page to the iDrive's Multimedia menu, where the volume bar can be turned on and off
+and switched to its modern look.
 If the iDrive stops right after a start three times in a row, the page stays away until you install again.
 
 ## Update

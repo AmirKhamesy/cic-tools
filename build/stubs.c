@@ -11,7 +11,7 @@ char **environ;
 F(gf_dev_attach) F(gf_dev_detach) F(gf_display_attach) F(gf_display_detach)
 F(gf_display_get_layer_order) F(gf_display_set_layer_order) F(gf_layer_attach) F(gf_layer_detach) F(gf_layer_query_state)
 F(gf_layer_enable) F(gf_layer_disable) F(gf_layer_set_surfaces) F(gf_layer_set_src_viewport) F(gf_layer_set_dst_viewport)
-F(gf_layer_set_blending) F(gf_layer_update) F(gf_surface_create_layer) F(gf_surface_free)
+F(gf_layer_set_blending) F(gf_layer_set_chroma) F(gf_layer_update) F(gf_surface_create_layer) F(gf_surface_free)
 F(gf_context_create) F(gf_context_free) F(gf_context_set_surface) F(gf_context_set_fgcolor)
 F(gf_draw_begin) F(gf_draw_end) F(gf_draw_flush) F(gf_draw_rect)
 #endif

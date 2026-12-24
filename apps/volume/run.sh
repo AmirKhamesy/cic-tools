@@ -9,6 +9,7 @@ if [ -f $T.log ]; then
  sync
  exit 0
 fi
+if [ -f "$APP/modern" ]; then : > $T.modern; else rm -f $T.modern; fi
 cp "$APP/volume" $T && cp "$APP/guard.sh" $T.sh && chmod 755 $T || { echo "copy to RAM failed"; exit 1; }
 cmp "$APP/volume" $T || { echo "copy is not the same, stopping"; exit 1; }
 cd /

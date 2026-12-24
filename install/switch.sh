@@ -1,5 +1,5 @@
 #!/bin/ksh
-# turns an installed app on or off, now and at every later start: switch.sh NAME on|off
+# turns an installed app on or off, or picks its look, now and at every later start: switch.sh NAME on|off|modern|classic
 R=${CICTOOLS_ROOT:-}
 BASE=$R/mnt/hbdebug/cic-tools
 T=$R/tmp/$1
@@ -9,6 +9,8 @@ LOCK=$R/tmp/cictools-switch
 case "$2" in
 on) rm -f "$D/off" ;;
 off) : > "$D/off" ;;
+modern) : > "$D/modern"; : > "$T.modern"; sync; exit 0 ;;
+classic) rm -f "$D/modern" "$T.modern"; sync; exit 0 ;;
 *) exit 1 ;;
 esac
 sync

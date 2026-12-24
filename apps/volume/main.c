@@ -1,4 +1,4 @@
-/* volume: shows the CIC's volume at the bottom right of the screen */
+/* volume: shows the CIC's volume on the screen, as a small panel or as a wide modern bar */
 /* usage: volume LOG OWNFILE /proc/<pid>...  or  volume --off LOG OWNFILE */
 typedef struct FILE FILE;
 extern FILE *fopen(const char *, const char *);
@@ -35,6 +35,7 @@ extern void gf_layer_set_surfaces(void *, void **, int);
 extern void gf_layer_set_src_viewport(void *, int, int, int, int);
 extern void gf_layer_set_dst_viewport(void *, int, int, int, int);
 extern void gf_layer_set_blending(void *, const void *);
+extern void gf_layer_set_chroma(void *, const void *);
 extern int gf_layer_update(void *, unsigned);
 extern int gf_surface_create_layer(void **, void **, int, int, int, int, unsigned, void *, unsigned);
 extern void gf_surface_free(void *);
@@ -174,10 +175,12 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 
 /* ---------- drawing ---------- */
 
+static int modern, W, H; /* which bar, and the screen size */
+
 #define PAD 14 /* panel edge to the icon and the track */
 #define ICON_W 26
 #define ICON_H 22
-#define ICON_X PAD
+#define ICON_X (modern ? 18 : PAD)
 #define ICON_Y ((BH - ICON_H) / 2)
 #define WELL_W 246 /* sunken track */
 #define WELL_H 14
@@ -188,8 +191,8 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 #define FILL_H (WELL_H - 2 * INSET)
 #define FILL_X (WELL_X + INSET)
 #define FILL_Y (WELL_Y + INSET)
-#define BW (WELL_X + WELL_W + PAD)
-#define BH 44
+#define BW (modern ? W * 4 / 5 : WELL_X + WELL_W + PAD)
+#define BH (modern ? 32 : 44)
 
 #define PANEL_TOP 0x505256u /* CIC menu row: silver grey down to charcoal */
 #define PANEL_BOTTOM 0x26282bu
@@ -206,6 +209,17 @@ static unsigned find_volume(void) /* searches the main program's own memory, nev
 #define MUTED_BOTTOM 0x7e8084u
 #define INK 0xffffffu
 #define INK_MUTED 0xc6c8ccu
+
+#define LINE_X (ICON_X + ICON_W + 14) /* the modern bar's track */
+#define LINE_W (BW - LINE_X - 24)
+#define LINE_H 6
+#define LINE_Y ((BH - LINE_H) / 2)
+#define PILL 0x1c1c1eu
+#define RIM 0x48484au
+#define LINE 0x48484au
+#define LINE_FILL 0xffffffu
+#define LINE_MUTED 0xa1a1a6u
+#define CLEAR 0u /* the screen shows through this colour */
 
 /* shapes in eighths of a pixel, sampled 4 x 4 per pixel for smooth edges */
 #define SS 4
@@ -229,8 +243,9 @@ struct state { int on, src[4], dst[4]; };
 static struct layer { void *peek; struct state last; int known, avoid; } L[MAXL];
 static void *own, *surf[2], *ctx;
 static struct state was;
-static int mine = -1, again, raised, nl, W, H, front, home = -1, visible = 1;
+static int mine = -1, again, raised, nl, front, home = -1, visible = 1;
 static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
+static const unsigned solid[4], see_through[4] = {1, CLEAR};
 
 static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
 static void panel_color(unsigned c) { gf_context_set_fgcolor(ctx, PANEL_ALPHA << 24 | c); }
@@ -247,6 +262,7 @@ static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of
 {
     unsigned c = 0;
     int s;
+    if (k == 0 || k == n) return k ? to : from;
     for (s = 0; s < 24; s += 8) {
         int a = from >> s & 0xff, b = to >> s & 0xff;
         c |= (unsigned)(a + (b - a) * k / n) << s;
@@ -254,7 +270,7 @@ static unsigned mix(unsigned from, unsigned to, int k, int n) /* k of n parts of
     return c;
 }
 
-static unsigned panel_at(int y) { return mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
+static unsigned panel_at(int y) { return modern ? PILL : mix(PANEL_TOP, PANEL_BOTTOM, y, BH - 1); }
 
 static unsigned fill_at(int row) /* colour of the fill on that row, the top row lighter */
 {
@@ -296,16 +312,17 @@ static unsigned icon_at(int x, int y) /* speaker, with waves or with a cross */
     return mix(panel_at(y), muted ? INK_MUTED : INK, n, SAMPLES);
 }
 
-static void draw_icon(void) /* one rectangle per run of one colour */
+static void draw_runs(int left, int top, int w, int h, unsigned (*at)(int, int)) /* one rectangle per run of one colour */
 {
     int x, y;
-    for (y = ICON_Y; y < ICON_Y + ICON_H; ++y) {
-        int start = ICON_X;
-        unsigned c = icon_at(ICON_X, y);
-        for (x = ICON_X + 1; x <= ICON_X + ICON_W; ++x) {
-            unsigned next = x < ICON_X + ICON_W ? icon_at(x, y) : ~0u;
+    for (y = top; y < top + h; ++y) {
+        int start = left;
+        unsigned c = at(left, y);
+        for (x = left + 1; x <= left + w; ++x) {
+            unsigned next = x < left + w ? at(x, y) : ~0u;
             if (next == c) continue;
-            color(c); box(start, y, x - start, 1);
+            if (c == CLEAR) gf_context_set_fgcolor(ctx, CLEAR); else color(c);
+            box(start, y, x - start, 1);
             start = x;
             c = next;
         }
@@ -331,13 +348,45 @@ static void draw_track(int v) /* the fill ends smoothly between two pixels */
     }
 }
 
+static int in_pill(int x, int y, int len, int h) /* samples of the pixel inside a rounded bar, len in eighths */
+{
+    int r = h * Q / 2, i, j, n = 0;
+    if (x < 0 || y < 0 || y >= h || x * Q >= len) return 0;
+    if (x * Q >= r && (x + 1) * Q <= len - r) return SAMPLES;
+    for (j = 0; j < SS; ++j)
+        for (i = 0; i < SS; ++i) {
+            int sx = x * Q + 2 * i + 1, dy = y * Q + 2 * j + 1 - r, dx = sx < r ? r - sx : sx > len - r ? sx - len + r : 0;
+            n += dx * dx + dy * dy <= r * r;
+        }
+    return n;
+}
+
+static int line_end; /* length of the modern fill, in eighths */
+
+static unsigned modern_at(int x, int y)
+{
+    int lx = x - LINE_X, ly = y - LINE_Y;
+    unsigned c;
+    if (in_pill(x, y, BW * Q, BH) * 2 < SAMPLES) return CLEAR;
+    c = mix(RIM, PILL, in_pill(x - 1, y - 1, (BW - 2) * Q, BH - 2), SAMPLES);
+    if (x >= ICON_X && x < ICON_X + ICON_W && y >= ICON_Y && y < ICON_Y + ICON_H) return icon_at(x, y);
+    if (lx < 0 || ly < 0 || ly >= LINE_H) return c;
+    c = mix(c, LINE, in_pill(lx, ly, LINE_W * Q, LINE_H), SAMPLES);
+    return mix(c, muted ? LINE_MUTED : LINE_FILL, in_pill(lx, ly, line_end, LINE_H), SAMPLES);
+}
+
 static void paint(int v) /* draws on the hidden picture and then shows it */
 {
     int b = surf[1] ? !front : 0;
     if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
-    draw_panel();
-    draw_icon();
-    draw_track(v);
+    if (modern) {
+        line_end = v ? (LINE_H + (LINE_W - LINE_H) * v / V_TOP) * Q : 0;
+        draw_runs(0, 0, BW, BH, modern_at);
+    } else {
+        draw_panel();
+        draw_runs(ICON_X, ICON_Y, ICON_W, ICON_H, icon_at);
+        draw_track(v);
+    }
     gf_draw_flush(ctx); gf_draw_end(ctx);
     front = b;
 }
@@ -346,7 +395,7 @@ static void paint(int v) /* draws on the hidden picture and then shows it */
 
 #define MARGIN_RIGHT 24 /* screen edge to the panel */
 #define MARGIN_BOTTOM 20
-#define RIGHT (W - 1 - MARGIN_RIGHT)
+#define RIGHT (modern ? (W + BW) / 2 - 1 : W - 1 - MARGIN_RIGHT)
 #define BOTTOM (H - 1 - MARGIN_BOTTOM)
 
 static int look(int n, struct state *s) /* what the driver has now: +0 on, +16 source, +32 place on screen */
@@ -375,12 +424,19 @@ static int same(const struct state *a, const struct state *b)
 
 static int place(void)
 {
+    static int no_key;
+    int rc;
     gf_layer_set_surfaces(own, &surf[front], 1);
     gf_layer_set_src_viewport(own, 0, 0, BW - 1, BH - 1);
     gf_layer_set_dst_viewport(own, RIGHT - BW + 1, BOTTOM - BH + 1, RIGHT, BOTTOM);
     gf_layer_set_blending(own, opaque);
+    gf_layer_set_chroma(own, modern && !no_key ? see_through : solid);
     if (visible) gf_layer_enable(own); else gf_layer_disable(own); /* off keeps the layer ours, just not shown */
-    return gf_layer_update(own, 0);
+    rc = gf_layer_update(own, 0);
+    if (rc == 0 || !modern || no_key) return rc;
+    LOG("clear corners rc=%d, going on without\n", rc);
+    no_key = 1;
+    return place();
 }
 
 static int switch_off(void) /* keeps the layer, shows nothing */
@@ -433,6 +489,7 @@ static void take_down(void) /* off, and back the way we found it */
 {
     int rc;
     gf_layer_disable(own);
+    gf_layer_set_chroma(own, solid);
     gf_layer_set_src_viewport(own, was.src[0], was.src[1], was.src[2], was.src[3]);
     gf_layer_set_dst_viewport(own, was.dst[0], was.dst[1], was.dst[2], was.dst[3]);
     rc = gf_layer_update(own, 0);
@@ -564,6 +621,25 @@ static void hide_when_due(int tick, long t)
     if (mine >= 0) place();
 }
 
+/* ---------- the two bars ---------- */
+
+#define MODERN "/tmp/volume.modern" /* there while the modern bar is picked */
+
+static int want_modern(void) { return access(MODERN, 0) == 0; }
+
+static void switch_bar(void *disp, const char *ownfile, int value, int tick, long t) /* same layer, and shows the new one */
+{
+    int n = mine;
+    LOG("%5ld s %s bar\n", t, modern ? "small" : "modern");
+    if (n >= 0) take_down();
+    modern = !modern;
+    if (n < 0) return;
+    visible = 1;
+    if (claim(disp, n, value) != 0) claim_next(disp, value);
+    save_own(ownfile);
+    show(value, tick, t);
+}
+
 /* ---------- main ---------- */
 
 static void clean_up(void *disp, const char *ownfile) /* after a crash: switch our layer off if our picture is still on it */
@@ -578,6 +654,7 @@ static void clean_up(void *disp, const char *ownfile) /* after a crash: switch o
     if (n >= 0 && n < MAXL && n != CAPTURE && gf_layer_attach(&L[n].peek, disp, (unsigned)n, 1) == 0) {
         if (look(n, &st) == 0 && is_ours(&st)) {
             gf_layer_disable(L[n].peek);
+            gf_layer_set_chroma(L[n].peek, solid);
             rc = gf_layer_update(L[n].peek, 0);
             LOG("layer %d: cleaned up rc=%d\n", n, rc);
         }
@@ -609,6 +686,7 @@ int main(int argc, char **argv)
     if ((rc = gf_display_attach(&disp, dev, 0, sinfo)) != 0) { disp = 0; LOG("gf_display_attach rc=%d\n", rc); goto end; }
     W = sinfo[8] | sinfo[9] << 8;
     H = sinfo[10] | sinfo[11] << 8;
+    modern = want_modern();
     LOG("display %dx%d\n", W, H);
     if (W < 800 || H < 400 || W > 2048 || H > 1024) { LOG("unexpected screen size\n"); goto end; }
     if (off) { clean_up(disp, ownfile); goto end; }
@@ -659,6 +737,7 @@ int main(int argc, char **argv)
             show(value, tick, t);
             if (mine < 0 && first) { claim_next(disp, shown); save_own(ownfile); }
         }
+        if (tick % 4 == 0 && want_modern() != modern && (shown >= 0 || mine < 0)) switch_bar(disp, ownfile, shown, tick, t);
         hide_when_due(tick, t);
         if (tick % 2 == 0) watch_layers(disp, ownfile, shown, t);
         if (tick % 6000 == 0) LOG("%5ld s running on layer %d, volume %d, raised %d, put back %d\n", t, mine, shown, raised, again);

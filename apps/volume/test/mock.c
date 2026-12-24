@@ -5,6 +5,7 @@
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #define OBJ 0xb1a0000u
 #define MOVED 0xb1a1000u /* where the volume setting goes with LOST */
 static int vf = -1, dev_reads, shots; static void *shown_s;
@@ -45,8 +46,11 @@ void gf_layer_set_surfaces(void *l, void **s, int n) { if (!*s) ++bad; shown_s =
 void gf_layer_set_src_viewport(void *l, int a, int b, int c, int d) { int v[4] = {a, b, c, d}; memcpy(((struct lay *)l)->src, v, 16); ((struct lay *)l)->dirty = 1; }
 void gf_layer_set_dst_viewport(void *l, int a, int b, int c, int d) { int v[4] = {a, b, c, d}; memcpy(((struct lay *)l)->dst, v, 16); ((struct lay *)l)->dirty = 1; }
 void gf_layer_set_blending(void *l, const void *a) { if (((const unsigned char *)a)[16] != 0xff) ++bad; }
+static int keyed; /* the driver refuses the key with NOKEY */
+void gf_layer_set_chroma(void *l, const void *k) { const unsigned *c = k; if (c[0] > 1 || c[1]) ++bad; keyed = c[0]; }
+int access(const char *p, int m) { struct stat s; if (strstr(p, "volume.modern")) { const char *at = getenv("MODERN"); return at && time(0) - t0 >= atoi(at) && !(getenv("BACK") && time(0) - t0 >= atoi(getenv("BACK"))) ? 0 : -1; } return stat(p, &s); }
 struct surf { unsigned char *p; int w, h; };
-int gf_layer_update(void *l, unsigned f) { struct lay *x = l; ++updates; if (x->on && shown_s) { struct surf *q = shown_s; unsigned w = x->src[2] + 1; if (w > (unsigned)q->w || (int)w != x->dst[2] - x->dst[0] + 1 || x->dst[2] > 1279 || x->dst[0] < 0) ++bad; if (getenv("SHOTS")) { char t[200]; sprintf(t, "%s/s%03d.ppm", getenv("SHOTS"), shots++); FILE *o = fopen(t, "w"); fprintf(o, "P6 %d %d 255\n", 300, q->h + 8); for (int j = 0; j < q->h + 8; ++j) for (int i = 0; i < 300; ++i) { int k = i - (295 - (int)w); unsigned v = 0x30343c; if (j >= 4 && j < q->h + 4 && k >= 0 && k < (int)w) memcpy(&v, q->p + 4 * ((j - 4) * q->w + k), 4); fputc(v >> 16, o); fputc(v >> 8, o); fputc(v, o); } fclose(o); } } if (D[x->n].foreign) { ++bad; fprintf(stderr, "MOCK: touched foreign layer %d\n", x->n); } D[x->n].on = x->on; if (x->dirty) { memcpy(D[x->n].src, x->src, 16); memcpy(D[x->n].dst, x->dst, 16); } return 0; }
+int gf_layer_update(void *l, unsigned f) { struct lay *x = l; ++updates; if (keyed && getenv("NOKEY")) return 22; if (x->on && shown_s) { struct surf *q = shown_s; unsigned w = x->src[2] + 1; if (w > (unsigned)q->w || (int)w != x->dst[2] - x->dst[0] + 1 || x->dst[2] > 1279 || x->dst[0] < 0) ++bad; if (getenv("SHOTS")) { char t[200]; sprintf(t, "%s/s%03d.ppm", getenv("SHOTS"), shots++); FILE *o = fopen(t, "w"); fprintf(o, "P6 %d %d 255\n", 300, q->h + 8); for (int j = 0; j < q->h + 8; ++j) for (int i = 0; i < 300; ++i) { int k = i - (295 - (int)w); unsigned v = 0x30343c; if (j >= 4 && j < q->h + 4 && k >= 0 && k < (int)w) memcpy(&v, q->p + 4 * ((j - 4) * q->w + k), 4); fputc(v >> 16, o); fputc(v >> 8, o); fputc(v, o); } fclose(o); } } if (D[x->n].foreign) { ++bad; fprintf(stderr, "MOCK: touched foreign layer %d\n", x->n); } D[x->n].on = x->on; if (x->dirty) { memcpy(D[x->n].src, x->src, 16); memcpy(D[x->n].dst, x->dst, 16); } return 0; }
 int gf_surface_create_layer(void **s, void **l, int n, int i, int w, int h, unsigned f, void *p, unsigned fl) { struct lay *x = *l; if (x->n == 0) return 5; struct surf *q = calloc(1, sizeof *q); q->w = w; q->h = h; q->p = calloc(w * h, 4); *s = q; ++live_surf; return 0; }
 void gf_surface_get_info(void *s, void *i) { struct surf *q = s; unsigned char *b = i; bytes(b + 4, q->w); bytes(b + 8, q->h); bytes(b + 12, 0x1420); bytes(b + 16, q->w * 4); memcpy(b + 20, &q->p, sizeof q->p); }
 void gf_surface_free(void *s) { struct surf *q = s; if (getenv("DUMP") && q->p) { FILE *f = fopen(getenv("DUMP"), "w"); fprintf(f, "P3 %d %d 255\n", q->w, q->h); for (int i = 0; i < q->w * q->h; ++i) { unsigned v; memcpy(&v, q->p + 4 * i, 4); fprintf(f, "%d %d %d\n", v >> 16 & 255, v >> 8 & 255, v & 255); } fclose(f); } free(q->p); free(q); --live_surf; }
