@@ -35,10 +35,9 @@ char **m_environ = fake_env;
 static int script_there = 1, null_opens = 1, mark_opens = 1, marked, mark_closed, spawns, closed = -1;
 static char tries, *missing = "";
 static int synced, sync_works = 1, volume_off, open_files, apps_made, destroyed;
-static int stick_in, modern_there, modern_shown, bool_model, bool_value, first_new_after_sync;
-static char volume_text[32], modern_text[32], open_text[32], version_text[32], app_name[32];
-static struct delegate focus, press, press_look, press_open;
-static unsigned int focus_page, focus_event, press_action;
+static int stick_in, modern_there, shown, on[200], first_new_after_sync;
+static char text[200][32], app_name[32];
+static struct delegate focus[40], press[200];
 static const char *spawn_path;
 static int spawn_count, spawn_fds[STD_FDS];
 static struct inheritance spawn_how;
@@ -75,13 +74,11 @@ static void f_app(void *app, void *d, void *name, const void *dep, const void *p
     *(void **)app = app_functions;
     snprintf(app_name, sizeof app_name, "%s", *(const char **)name);
 }
-static void f_action(void *app, unsigned int a, const struct delegate *to) { if (a == OPEN_MENU) { press_open = *to; return; } if (a == SWITCH_LOOK) { press_look = *to; return; } press_action = a; press = *to; }
-static void f_event(void *app, unsigned int p, unsigned int e, const struct delegate *to) { focus_page = p; focus_event = e; focus = *to; }
-static void f_bool(void *app, unsigned int m, int on) { if (m == MODERN_ON) { modern_shown = on; return; } bool_model = m; bool_value = on; }
-static void f_text(void *app, unsigned int m, const char *t)
-{
-    snprintf(m == VOLUME_TEXT ? volume_text : m == MODERN_TEXT ? modern_text : m == OPEN_TEXT ? open_text : version_text, 32, "%s", t);
-}
+static void f_action(void *app, unsigned int a, const struct delegate *to) { press[a] = *to; }
+static void f_event(void *app, unsigned int p, unsigned int e, const struct delegate *to) { if (e == ON_FOCUS) focus[p] = *to; }
+static void f_bool(void *app, unsigned int m, int value) { on[m] = value; shown++; }
+static void f_text(void *app, unsigned int m, const char *t) { snprintf(text[m], sizeof text[m], "%s", t); shown++; }
+static void go(struct delegate to) { to.call(to.object, 0); }
 void *m_dlsym(void *lib, const char *name)
 {
     static const struct { const char *name; void *f; } all[] = {
@@ -189,33 +186,40 @@ int main(int argc, char **argv)
         check(app == app_memory && apps_made == 1 && !strcmp(app_name, "CicTools"), "makes the page");
         check(tries == '2' && first_new_after_sync, "a try is used up and saved before BMW's code runs");
         check(spawns == 1 && !strcmp(spawn_argv[1], SCRIPT), "the start script was started first");
-        check(focus_page == PAGE && focus_event == ON_FOCUS && press_action == SWITCH_VOLUME, "listens for the page and its switch");
-        check(!bool_model && !version_text[0], "shows nothing before the page is up");
-        focus.call(focus.object, 0);
-        check(bool_model == VOLUME_ON && bool_value == 1, "the page shows the volume bar is on");
-        check(!strcmp(volume_text, "Volume bar") && !strcmp(version_text, "Version 0.4.0"), "with its name and the version");
-        press.call(press.object, 0);
-        check(spawns == 2 && !strcmp(spawn_path, SHELL) && !bool_value, "a press turns it off");
-        press.call(press.object, 0);
-        check(spawns == 3 && bool_value == 1, "another press turns it on");
-        check(!modern_shown && !strcmp(modern_text, "Modern look"), "the page offers the modern look, off");
-        press_look.call(press_look.object, 0);
-        check(spawns == 4 && modern_shown == 1 && !strcmp(asked, "modern"), "a press picks the modern look");
-        press_look.call(press_look.object, 0);
-        check(spawns == 5 && !modern_shown && !strcmp(asked, "classic"), "another press goes back");
-        press_open.call(press_open.object, 0);
-        check(spawns == 5 && !strcmp(open_text, "Plug in the USB stick to update"), "asks for the stick when it is not in");
+        check(focus[TOOLS_PAGE].call && focus[VOLUME_PAGE].call && focus[LOOK_PAGE].call, "listens for its three pages");
+        check(!shown, "shows nothing before a page is up");
+        go(focus[TOOLS_PAGE]);
+        check(!strcmp(text[VOLUME_LINK], "Volume bar") && !strcmp(text[VERSION_TEXT], "Version 0.4.0"), "the first page leads to the volume bar and shows the version");
+        go(focus[VOLUME_PAGE]);
+        check(on[VOLUME_ON] && !strcmp(text[VOLUME_TEXT], "Show volume bar"), "the volume page shows the bar is on");
+        go(press[SWITCH_VOLUME]);
+        check(spawns == 2 && !strcmp(spawn_path, SHELL) && !strcmp(asked, "off") && !on[VOLUME_ON], "a press turns it off");
+        go(press[SWITCH_VOLUME]);
+        check(spawns == 3 && !strcmp(asked, "on") && on[VOLUME_ON], "another press turns it on");
+        go(focus[LOOK_PAGE]);
+        check(!strcmp(text[CLASSIC_TEXT], "Classic") && !strcmp(text[MODERN_TEXT], "Modern"), "the list names every look");
+        check(on[CLASSIC_ON] && !on[MODERN_ON] && !strcmp(text[LOOK_LINK], "Look: Classic"), "classic is picked at first");
+        go(press[PICK_MODERN]);
+        check(spawns == 4 && !strcmp(asked, "modern"), "picking modern switches to it");
+        check(!on[CLASSIC_ON] && on[MODERN_ON] && !strcmp(text[LOOK_LINK], "Look: Modern"), "and shows it as the only one picked");
+        go(focus[VOLUME_PAGE]);
+        check(!strcmp(text[LOOK_LINK], "Look: Modern") && on[MODERN_ON], "also when the next page comes before it is saved");
+        go(press[PICK_CLASSIC]);
+        check(spawns == 5 && !strcmp(asked, "classic") && on[CLASSIC_ON] && !on[MODERN_ON], "picking classic goes back");
+        go(press[OPEN_MENU]);
+        check(spawns == 5 && !strcmp(text[OPEN_TEXT], "Plug in the USB stick to update"), "asks for the stick when it is not in");
         stick_in = 1;
-        press_open.call(press_open.object, 0);
-        check(spawns == 6 && !strcmp(spawn_argv[1], OPEN) && !strcmp(open_text, "Open USB menu"), "opens the stick's menu when it is in");
-        modern_there = 1;
-        volume_off = 1;
-        focus.call(focus.object, 0);
-        check(bool_value == 0, "the page shows it off when it was turned off");
-        check(modern_shown == 1, "and the modern look when it was picked");
+        go(press[OPEN_MENU]);
+        check(spawns == 6 && !strcmp(spawn_argv[1], OPEN) && !strcmp(text[OPEN_TEXT], "Open USB menu"), "opens the stick's menu when it is in");
         check(open_files == 0, "no file left open");
         pluginAppInfo.destroy(app);
         check(destroyed == 1, "destroy frees the page");
+    } else if (!strcmp(c, "saved")) {
+        tries = '3';
+        modern_there = volume_off = 1;
+        pluginAppInfo.create(0, "CicTools", 0, 0);
+        go(focus[VOLUME_PAGE]);
+        check(!on[VOLUME_ON] && on[MODERN_ON] && !on[CLASSIC_ON] && !strcmp(text[LOOK_LINK], "Look: Modern"), "shows what was saved before");
     } else if (!strcmp(c, "last-try")) {
         tries = '1';
         check(pluginAppInfo.create(0, "CicTools", 0, 0) && tries == '0', "the last try still shows the page");

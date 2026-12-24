@@ -696,7 +696,6 @@ static void draw_working(void)
     sprintf(t, "%s%s", working_on == ROW_INSTALL ? "INSTALLING" : "UNINSTALLING", d[dots & 3]);
     title(t, INK, 0);
     draw_log();
-    footer("KEEP THE STICK IN");
 }
 
 static void draw_result(void)

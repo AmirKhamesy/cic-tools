@@ -3,24 +3,52 @@
   <pluginApp applicationType="Multimedia" applicationWeight="0" text="CIC Tools">
     <actions>
       <raAction id="101" />
-      <raAction id="102" />
       <raAction id="103" />
+      <hmiAction id="104" target="20" />
+      <hmiAction id="105" target="30" />
+      <combinedAction id="121" sync="TRUE">
+        <actions>
+          <raAction id="122" />
+          <hmiAction id="123" target="20" />
+        </actions>
+      </combinedAction>
+      <combinedAction id="124" sync="TRUE">
+        <actions>
+          <raAction id="125" />
+          <hmiAction id="126" target="20" />
+        </actions>
+      </combinedAction>
     </actions>
     <models>
       <raBoolModel id="111" value="FALSE" />
       <raDataModel id="112" />
       <raDataModel id="113" />
-      <raBoolModel id="114" value="FALSE" />
+      <raDataModel id="114" />
       <raDataModel id="115" />
       <raDataModel id="116" />
+      <raBoolModel id="131" value="FALSE" />
+      <raDataModel id="132" />
+      <raBoolModel id="133" value="FALSE" />
+      <raDataModel id="134" />
     </models>
     <hmiStates>
       <hmiState id="10" text="CIC Tools">
         <components>
-          <radiobutton id="11" action="101" text="Volume bar" model="111" textModel="112" />
-          <radiobutton id="13" action="102" text="Modern look" model="114" textModel="115" />
+          <button id="11" action="104" text="Volume bar" model="114" />
           <button id="14" action="103" text="Open USB menu" model="116" />
           <label id="12" text="" model="113" />
+        </components>
+      </hmiState>
+      <hmiState id="20" text="Volume bar">
+        <components>
+          <radiobutton id="21" action="101" text="Show volume bar" model="111" textModel="112" />
+          <button id="22" action="105" text="Look" model="115" />
+        </components>
+      </hmiState>
+      <hmiState id="30" text="Look">
+        <components>
+          <radiobutton id="31" action="121" text="Classic" model="131" textModel="132" />
+          <radiobutton id="32" action="124" text="Modern" model="133" textModel="134" />
         </components>
       </hmiState>
     </hmiStates>

@@ -30,8 +30,10 @@
 #define APP_BYTES 512 /* more than BMW's PluginApp needs */
 
 /* the numbers in CicTools.xml */
-enum { PAGE = 10, SWITCH_VOLUME = 101, SWITCH_LOOK = 102, OPEN_MENU = 103 };
-enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, MODERN_ON = 114, MODERN_TEXT = 115, OPEN_TEXT = 116 };
+enum { TOOLS_PAGE = 10, VOLUME_PAGE = 20, LOOK_PAGE = 30 };
+enum { SWITCH_VOLUME = 101, OPEN_MENU = 103, PICK_CLASSIC = 122, PICK_MODERN = 125 };
+enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, VOLUME_LINK = 114, LOOK_LINK = 115, OPEN_TEXT = 116 };
+enum { CLASSIC_ON = 131, CLASSIC_TEXT = 132, MODERN_ON = 133, MODERN_TEXT = 134 };
 #define ON_FOCUS 1
 
 int access(const char *path, int mode);
@@ -80,7 +82,18 @@ static struct {
     void (*set_text)(void *app, unsigned int model, const char *text);
 } bmw;
 
-static int started, volume_on, modern_on;
+static const struct look {
+    unsigned int action, on, text;
+    char *name, *link, *option; /* the row, the row that opens the list, what switch.sh calls it */
+} looks[] = {
+    { PICK_CLASSIC, CLASSIC_ON, CLASSIC_TEXT, "Classic", "Look: Classic", "classic" },
+    { PICK_MODERN, MODERN_ON, MODERN_TEXT, "Modern", "Look: Modern", "modern" },
+};
+#define LOOKS (sizeof looks / sizeof looks[0])
+
+static void *page_app;
+static const struct look *look;
+static int started, volume_on;
 
 static void mark(const char *path)
 {
@@ -188,14 +201,23 @@ static int stick_there(void *app)
     return there;
 }
 
+static void show_look(void)
+{
+    const struct look *l;
+
+    for (l = looks; l < looks + LOOKS; ++l) {
+        bmw.set_text(page_app, l->text, l->name);
+        bmw.set_bool(page_app, l->on, l == look);
+    }
+    bmw.set_text(page_app, LOOK_LINK, look->link);
+}
+
 static int on_page(void *app, const void *parcel)
 {
-    volume_on = access(VOLUME_OFF, EXISTS) != 0;
-    modern_on = access(VOLUME_MODERN, EXISTS) == 0;
-    bmw.set_text(app, VOLUME_TEXT, "Volume bar");
+    bmw.set_text(app, VOLUME_LINK, "Volume bar");
+    bmw.set_text(app, VOLUME_TEXT, "Show volume bar");
     bmw.set_bool(app, VOLUME_ON, volume_on);
-    bmw.set_text(app, MODERN_TEXT, "Modern look");
-    bmw.set_bool(app, MODERN_ON, modern_on);
+    show_look();
     stick_there(app);
     show_version(app);
     return 1;
@@ -216,11 +238,11 @@ static int on_switch_volume(void *app, const void *parcel)
     return 1;
 }
 
-static int on_switch_look(void *app, const void *parcel)
+static int on_pick_look(void *picked, const void *parcel)
 {
-    modern_on = !modern_on;
-    switch_volume(modern_on ? "modern" : "classic");
-    bmw.set_bool(app, MODERN_ON, modern_on);
+    look = picked;
+    switch_volume(look->option);
+    show_look();
     return 1;
 }
 
@@ -237,6 +259,7 @@ static void *make_page(void *dispatcher, const char *name, const void *dependenc
 {
     void *string[4] = { 0 };
     struct delegate to;
+    unsigned int i;
     void *app;
 
     if (!find_bmw() || !(app = bmw.allocate(APP_BYTES)))
@@ -244,15 +267,23 @@ static void *make_page(void *dispatcher, const char *name, const void *dependenc
     bmw.make_string(string, name);
     bmw.make_app(app, dispatcher, string, dependencies, parameters);
     bmw.free_string(string);
-    to.object = app;
+    /* read once, switch.sh saves a change too late for the next page */
+    volume_on = access(VOLUME_OFF, EXISTS) != 0;
+    look = &looks[access(VOLUME_MODERN, EXISTS) == 0];
+    page_app = to.object = app;
     to.call = on_page;
-    bmw.on_event(app, PAGE, ON_FOCUS, &to);
+    bmw.on_event(app, TOOLS_PAGE, ON_FOCUS, &to);
+    bmw.on_event(app, VOLUME_PAGE, ON_FOCUS, &to);
+    bmw.on_event(app, LOOK_PAGE, ON_FOCUS, &to);
     to.call = on_switch_volume;
     bmw.on_action(app, SWITCH_VOLUME, &to);
-    to.call = on_switch_look;
-    bmw.on_action(app, SWITCH_LOOK, &to);
     to.call = on_open_menu;
     bmw.on_action(app, OPEN_MENU, &to);
+    to.call = on_pick_look;
+    for (i = 0; i < LOOKS; ++i) {
+        to.object = (void *)&looks[i];
+        bmw.on_action(app, looks[i].action, &to);
+    }
     return app;
 }
 
