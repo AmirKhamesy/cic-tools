@@ -177,7 +177,7 @@ boot() {
 
 open_menu() {
  env PATH="$W/bin:$PATH" CICTOOLS_ROOT="$ROOT" CICTOOLS_MENU_FILES="$W/menu" MENU_POLL=0.05 MENU_PICK= MENU_SEEN="$W/seen" \
-  $SH "$BASE/open.sh" > /dev/null 2>&1
+  $SH "$BASE/open.sh" "$@" > /dev/null 2>&1
 }
 
 switch() {
@@ -566,6 +566,35 @@ suite() {
  ok saw done 0
  ok saw after "installed 0.2.0"
  ok logged "UPDATED 0.1.0 to 0.2.0"
+ NAME="monitor logs are copied when the menu opens"
+ L=$BASE/apps/monitor/logs
+ mkdir -p "$L" "$STICK/APPS/monitor"
+ cp "$SRC/../apps/monitor/sync.sh" "$STICK/APPS/monitor/"
+ echo one > "$L/log-0001.csv"; echo two > "$L/log-0002.csv"
+ echo volume > "$ROOT/tmp/volume.log"
+ run_menu ""
+ ok test "$(cat "$STICK/MONITOR-LOGS"/log-0001.csv "$STICK/MONITOR-LOGS"/log-0002.csv | tr '\n' ' ')" = "one two "
+ ok test -f "$L/log-0001.csv"
+ ok logged "monitor logs: 2 logs saved to USB"
+ ok grep volume "$STICK/APPS/install/volume-log.txt"
+ NAME="  and the menu lists them"
+ ok grep -x logs "$SEEN.before"
+ run_menu "logs"
+ ok test "$(tr '\n' ' ' < "$SEEN.logs")" = "log-0001.csv log-0002.csv "
+ ok test "$(cat "$SEEN.done")" = 0
+ no menu_files_left
+ NAME="  a failed copy leaves nothing half done"
+ echo three > "$L/log-0003.csv"
+ run_menu "" FAKE_CP_FAILS=MONITOR-LOGS
+ ok test "$(ls "$STICK/MONITOR-LOGS" | wc -l | tr -d ' ')" = 2
+ ok logged "monitor logs: Stick full or not working"
+ NAME="  uninstall from the menu saves them first"
+ echo busy > "$L/log-0004.part"
+ run_menu "uninstall"
+ ok test "$(cat "$STICK/MONITOR-LOGS/log-0003.csv")" = three
+ ok test "$(cat "$STICK/APPS/install/saved/log-0004.part")" = busy
+ no test -d "$BASE"
+ rm -rf "$STICK/APPS/monitor"
  NAME="menu install refused when REMOTE_HMI is off"
  new_cic
  run_menu "install volume" FAKE_REMOTE_HMI=vNICHT_AKTIV
@@ -628,6 +657,10 @@ suite() {
  rm -f "$W/seen".*
  ok open_menu
  ok saw before "stick 0.1.0"
+ no saw before "only logs"
+ rm -f "$W/seen".*
+ ok open_menu logs
+ ok saw before "only logs"
  NAME="  only once at a time"
  rm -f "$W/seen".*
  echo $$ > "$W/menu.pid"

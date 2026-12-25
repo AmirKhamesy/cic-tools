@@ -11,4 +11,5 @@ while [ ! -f "$F.done" ] && [ $n -lt 600 ]; do
  n=$((n + 1))
 done
 cp "$F.done" "$MENU_SEEN.done"
+[ -f "$F.logs" ] && cp "$F.logs" "$MENU_SEEN.logs"
 cp "$F.facts" "$MENU_SEEN.after"

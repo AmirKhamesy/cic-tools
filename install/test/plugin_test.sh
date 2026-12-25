@@ -7,7 +7,7 @@ mkdir -p "$W"
 clang -g -fsanitize=address,undefined -Wall -Wno-unused-parameter -o "$W/plugin_test" plugin_test.c || exit 1
 FAILS=0
 python3 -I page_test.py ../CicTools.xml ../plugin.c || FAILS=1
-for c in layout start no-script no-null no-mark page saved last-try no-tries held no-tries-file no-sync no-function; do
+for c in layout start no-script no-null no-mark page monitor choose logs clock saved last-try no-tries held no-tries-file no-sync no-function; do
  ASAN_OPTIONS=detect_leaks=0 "$W/plugin_test" $c || FAILS=$((FAILS + 1))
 done
 [ $FAILS = 0 ]

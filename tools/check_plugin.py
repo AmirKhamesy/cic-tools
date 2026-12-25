@@ -2,7 +2,7 @@
 """Checks the built HMI plugin has the shape HmiMain loads: check_plugin.py CicTools.so"""
 import struct, sys
 
-MAX_BYTES = 8192
+MAX_BYTES = 20480
 INFO_SIZE = 20
 CREATE, DESTROY = 12, 16
 IMPORTS = {'access', 'open', 'read', 'write', 'lseek', 'fsync', 'close', 'dlopen', 'dlsym', 'spawn', 'environ'}

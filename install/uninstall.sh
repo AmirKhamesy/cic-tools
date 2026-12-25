@@ -28,6 +28,9 @@ save_logs() {
   a=${f%/*}
   cp "$f" "$SAVED/${a##*/}-${f##*/}"
  done
+ for f in "$BASE"/apps/*/logs/*.csv "$BASE"/apps/*/logs/*.part; do
+  [ -f "$f" ] && cp "$f" "$SAVED/${f##*/}"
+ done
  flush
  log "logs saved to APPS/${APP##*/}/saved"
 }

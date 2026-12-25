@@ -1,6 +1,10 @@
 # cic-tools
 
-Adds a volume bar to the BMW CIC iDrive, on top of the BMW menus and CarPlay. Tested on an F30 with CIC High.
+Adds two things to the BMW CIC iDrive. Tested on an F30 with CIC High.
+
+- A volume bar, on top of the BMW menus and CarPlay.
+- A Monitor page with live engine values such as boost, temperatures and oil pressure. It can record them, copy the logs to
+  a USB stick and show them as graphs. It only reads, and only while the page is open.
 
 ## Requirements
 
@@ -25,8 +29,8 @@ Not made or supported by BMW. Use at your own risk.
 
 ## What it changes
 
-The tools go on the CIC's hard disk. A small plugin of our own (three files, about 7 KB) goes in its own folder next to
-the iDrive's plugins and starts them. None of BMW's own files and no other plugin is changed. Uninstall removes all
+The tools and the logs go on the CIC's hard disk. A small plugin of our own (three files, about 30 KB) goes in its own
+folder next to the iDrive's plugins and starts them. None of BMW's own files and no other plugin is changed. Uninstall removes all
 of it.
 
 ## Build

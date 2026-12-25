@@ -6,6 +6,32 @@
       <raAction id="103" />
       <hmiAction id="104" target="20" />
       <hmiAction id="105" target="30" />
+      <hmiAction id="109" target="50" />
+      <raAction id="110" />
+      <raAction id="118" />
+      <raAction id="241" />
+      <raAction id="272" />
+      <hmiAction id="242" target="250" />
+      <combinedAction id="243">
+        <actions>
+          <raAction id="244" />
+          <hmiAction id="245" target="260" />
+        </actions>
+      </combinedAction>
+      <hmiAction id="107" target="80" />
+      <raAction id="201" />
+      <raAction id="202" />
+      <raAction id="203" />
+      <raAction id="204" />
+      <raAction id="205" />
+      <raAction id="206" />
+      <raAction id="207" />
+      <raAction id="208" />
+      <raAction id="209" />
+      <raAction id="210" />
+      <raAction id="211" />
+      <raAction id="212" />
+      <raAction id="213" />
       <combinedAction id="121" sync="TRUE">
         <actions>
           <raAction id="122" />
@@ -30,11 +56,77 @@
       <raDataModel id="132" />
       <raBoolModel id="133" value="FALSE" />
       <raDataModel id="134" />
+      <raDataModel id="135" />
+      <raDataModel id="136" />
+      <raDataModel id="137" />
+      <raDataModel id="138" />
+      <raDataRequestModel id="240" modelType="DateTime" />
+      <raDataModel id="246" />
+      <raDataModel id="247" />
+      <raDataModel id="270" />
+      <raDataModel id="271" />
+      <raBoolModel id="273" value="FALSE" />
+      <raBoolModel id="274" value="FALSE" />
+      <raListModel id="248" />
+      <raListModel id="249" />
+      <raDataModel id="141" />
+      <raDataModel id="142" />
+      <raDataModel id="143" />
+      <raDataModel id="144" />
+      <raDataModel id="145" />
+      <raDataModel id="146" />
+      <raDataModel id="147" />
+      <raDataModel id="148" />
+      <raDataModel id="149" />
+      <raDataModel id="150" />
+      <raDataModel id="151" />
+      <raDataModel id="152" />
+      <raDataModel id="153" />
+      <raBoolModel id="161" value="TRUE" />
+      <raBoolModel id="162" value="FALSE" />
+      <raBoolModel id="163" value="FALSE" />
+      <raBoolModel id="164" value="FALSE" />
+      <raBoolModel id="165" value="FALSE" />
+      <raBoolModel id="166" value="FALSE" />
+      <raBoolModel id="167" value="FALSE" />
+      <raBoolModel id="168" value="FALSE" />
+      <raBoolModel id="169" value="FALSE" />
+      <raBoolModel id="170" value="FALSE" />
+      <raBoolModel id="171" value="FALSE" />
+      <raBoolModel id="172" value="FALSE" />
+      <raBoolModel id="173" value="FALSE" />
+      <raBoolModel id="181" value="TRUE" />
+      <raBoolModel id="182" value="FALSE" />
+      <raBoolModel id="183" value="FALSE" />
+      <raBoolModel id="184" value="FALSE" />
+      <raBoolModel id="185" value="FALSE" />
+      <raBoolModel id="186" value="FALSE" />
+      <raBoolModel id="187" value="FALSE" />
+      <raBoolModel id="188" value="FALSE" />
+      <raBoolModel id="189" value="FALSE" />
+      <raBoolModel id="190" value="FALSE" />
+      <raBoolModel id="191" value="FALSE" />
+      <raBoolModel id="192" value="FALSE" />
+      <raBoolModel id="193" value="FALSE" />
+      <raDataModel id="221" />
+      <raDataModel id="222" />
+      <raDataModel id="223" />
+      <raDataModel id="224" />
+      <raDataModel id="225" />
+      <raDataModel id="226" />
+      <raDataModel id="227" />
+      <raDataModel id="228" />
+      <raDataModel id="229" />
+      <raDataModel id="230" />
+      <raDataModel id="231" />
+      <raDataModel id="232" />
+      <raDataModel id="233" />
     </models>
     <hmiStates>
       <hmiState id="10" text="CIC Tools">
         <components>
           <button id="11" action="104" text="Volume bar" model="114" />
+          <button id="16" action="109" text="Monitor" model="135" />
           <button id="14" action="103" text="Open USB menu" model="116" />
           <label id="12" text="" model="113" />
         </components>
@@ -49,6 +141,147 @@
         <components>
           <radiobutton id="31" action="121" text="Classic" model="131" textModel="132" />
           <radiobutton id="32" action="124" text="Modern" model="133" textModel="134" />
+        </components>
+      </hmiState>
+      <hmiState id="50" text="Monitor">
+        <components>
+          <label id="51" text="" model="136" />
+          <button id="53" action="118" text="Record log" model="138" />
+          <button id="61" action="110" text="Boost" model="141">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="161" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="62" action="110" text="Boost target" model="142">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="162" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="63" action="110" text="Engine speed" model="143">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="163" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="64" action="110" text="Coolant" model="144">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="164" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="65" action="110" text="Oil temperature" model="145">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="165" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="66" action="110" text="Oil pressure" model="146">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="166" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="67" action="110" text="Intake air" model="147">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="167" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="68" action="110" text="Charge air" model="148">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="168" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="69" action="110" text="Gearbox" model="149">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="169" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="70" action="110" text="Fuel rail" model="150">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="170" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="71" action="110" text="Air fuel ratio" model="151">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="171" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="72" action="110" text="Ignition timing" model="152">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="172" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="73" action="110" text="Battery" model="153">
+            <properties>
+              <property id="3" value="true">
+                <condition conditionModel="173" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="54" action="242" text="Logs" model="246" />
+          <button id="52" action="107" text="Choose values" model="137" />
+        </components>
+      </hmiState>
+      <hmiState id="250" text="Logs">
+        <components>
+          <label id="253" text="" model="270" />
+          <button id="254" action="272" text="Open graphs" model="271">
+            <properties>
+              <property id="1" value="true">
+                <condition conditionModel="274" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <button id="251" action="241" text="Copy logs to USB" model="247">
+            <properties>
+              <property id="1" value="true">
+                <condition conditionModel="273" conditionType="" />
+              </property>
+            </properties>
+          </button>
+          <list id="252" model="248" action="243" />
+        </components>
+      </hmiState>
+      <hmiState id="260" text="Log">
+        <components>
+          <list id="261" model="249" />
+        </components>
+      </hmiState>
+      <hmiState id="80" text="Choose values">
+        <components>
+          <radiobutton id="81" action="201" text="Boost" model="181" textModel="221" />
+          <radiobutton id="82" action="202" text="Boost target" model="182" textModel="222" />
+          <radiobutton id="83" action="203" text="Engine speed" model="183" textModel="223" />
+          <radiobutton id="84" action="204" text="Coolant" model="184" textModel="224" />
+          <radiobutton id="85" action="205" text="Oil temperature" model="185" textModel="225" />
+          <radiobutton id="86" action="206" text="Oil pressure" model="186" textModel="226" />
+          <radiobutton id="87" action="207" text="Intake air" model="187" textModel="227" />
+          <radiobutton id="88" action="208" text="Charge air" model="188" textModel="228" />
+          <radiobutton id="89" action="209" text="Gearbox" model="189" textModel="229" />
+          <radiobutton id="90" action="210" text="Fuel rail" model="190" textModel="230" />
+          <radiobutton id="91" action="211" text="Air fuel ratio" model="191" textModel="231" />
+          <radiobutton id="92" action="212" text="Ignition timing" model="192" textModel="232" />
+          <radiobutton id="93" action="213" text="Battery" model="193" textModel="233" />
         </components>
       </hmiState>
     </hmiStates>

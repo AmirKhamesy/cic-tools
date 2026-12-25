@@ -23,6 +23,7 @@ extern void sync(void);
 extern int sysmgr_reboot(void);
 
 extern int gf_dev_attach(void **, const char *, void *);
+extern int gf_dev_select_zone(void *, int);
 extern void gf_dev_detach(void *);
 extern int gf_display_attach(void **, void *, unsigned, void *);
 extern void gf_display_detach(void *);
@@ -282,7 +283,7 @@ static const char *files;
 static char path_buf[160];
 static struct facts {
     char stick[24], installed[24], coding[12], software[12], usb[48], log[96];
-    int half, held, napps, boot; /* boot: 0 did not start, 1 started, 2 starts next time, 3 only loaded */
+    int half, held, napps, logs, only_logs, boot; /* boot: 0 did not start, 1 started, 2 starts next time, 3 only loaded */
     char app[MAXAPPS][24];
 } f;
 static int picked[MAXAPPS];
@@ -314,6 +315,8 @@ static int read_facts(void)
         else if (starts_with(line, "software ")) copy_word(f.software, sizeof f.software, line + 9);
         else if (starts_with(line, "usb ")) copy_word(f.usb, sizeof f.usb, line + 4);
         else if (starts_with(line, "log ")) copy_word(f.log, sizeof f.log, line + 4);
+        else if (starts_with(line, "logs")) f.logs = 1;
+        else if (starts_with(line, "only logs")) f.only_logs = 1;
         else if (starts_with(line, "half")) f.half = 1;
         else if (starts_with(line, "held")) f.held = 1;
         else if (starts_with(line, "boot started")) f.boot = 1;
@@ -465,7 +468,7 @@ static const unsigned char font[128][7] = {
 };
 
 static void *ctx;
-static int W, H, SW, SH, clip_top, clip_bottom; /* panel and screen size; only rows in the clip band are drawn */
+static int W, H, SW, SH, clip_left, clip_top, clip_right, clip_bottom; /* panel and screen size; only the clip part is drawn */
 
 /* where things go: the whole screen, or a smaller panel when the CIC has no room for a bigger picture */
 struct look {
@@ -480,9 +483,9 @@ static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
 
 static void box(int x, int y, int w, int h)
 {
-    if (x < 0) { w += x; x = 0; }
+    if (x < clip_left) { w -= clip_left - x; x = clip_left; }
     if (y < clip_top) { h -= clip_top - y; y = clip_top; }
-    if (x + w > W) w = W - x;
+    if (x + w > clip_right) w = clip_right - x;
     if (y + h > clip_bottom) h = clip_bottom - y;
     if (w <= 0 || h <= 0) return;
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
@@ -547,11 +550,28 @@ static void title(const char *t, unsigned c, const char *right)
 
 static void footer(const char *t) { text(lay->left, lay->foot_y, lay->small, DIM, t, W - 2 * lay->left); }
 
+static void focus_frame(int y, int h, int wide)
+{
+    if (h < line_h(lay->body) + 10) { /* tight rows get a thin frame */
+        color(AMBER); box(lay->left - 10, y, wide + 20, h);
+        color(FOCUS_FILL); box(lay->left - 8, y + 2, wide + 16, h - 4);
+        return;
+    }
+    color(FOCUS_EDGE); box(lay->left - 12, y, wide + 24, h);
+    color(AMBER); box(lay->left - 10, y + 2, wide + 20, h - 4);
+    color(FOCUS_FILL); box(lay->left - 8, y + 4, wide + 16, h - 8);
+}
+
+/* for the logs: more room for the graphs */
+static const struct look wide = {1280, 480, 3, 3, 2, 28, 16, 46, 66, 38, 330, 218, 232, 44, 452, 26, 26};
+
+#include "logs.h"
+
 /* the screens */
 
-enum { STARTING, MAIN, WORKING, RESULT, RESTARTING, FAILED };
-enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE, ROW_RESTART, ROW_BACK };
-#define MAXROWS (MAXAPPS + 3)
+enum { STARTING, MAIN, WORKING, RESULT, RESTARTING, FAILED, LIST, GRAPH };
+enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE, ROW_RESTART, ROW_BACK, ROW_LOGS };
+#define MAXROWS (MAXAPPS + 4)
 
 static int screen = STARTING, focus, nrows, row_kind[MAXROWS], row_app[MAXROWS], row_on[MAXROWS], result, working_on, dots;
 static int progress, closes_in;
@@ -588,6 +608,10 @@ static void build_rows(void)
     if (f.installed[0] || f.half) {
         sprintf(row_text[nrows], "UNINSTALL");
         row_kind[nrows] = ROW_UNINSTALL; row_on[nrows] = 1; ++nrows;
+    }
+    if (f.logs) {
+        sprintf(row_text[nrows], "VIEW LOGS");
+        row_kind[nrows] = ROW_LOGS; row_on[nrows] = 1; ++nrows;
     }
     sprintf(row_text[nrows], "CLOSE");
     row_kind[nrows] = ROW_CLOSE; row_on[nrows] = 1; ++nrows;
@@ -626,14 +650,10 @@ static void draw_rows(int top, int bottom)
     int i, gap, h, wide = W - 2 * lay->left, th = line_h(lay->body);
     gap = (bottom - top) / (nrows ? nrows : 1);
     if (gap > lay->row_step) gap = lay->row_step;
-    h = gap - 6;
+    h = gap < th + 14 ? gap : gap - 6; /* no space between rows when they are tight */
     for (i = 0; i < nrows; ++i) {
         int y = top + i * gap;
-        if (i == focus) {
-            color(FOCUS_EDGE); box(lay->left - 12, y, wide + 24, h);
-            color(AMBER); box(lay->left - 10, y + 2, wide + 20, h - 4);
-            color(FOCUS_FILL); box(lay->left - 8, y + 4, wide + 16, h - 8);
-        }
+        if (i == focus) focus_frame(y, h, wide);
         if (row_kind[i] == ROW_APP) {
             tick_box(lay->left, y + (h - lay->tick) / 2, picked[row_app[i]]);
             text(lay->left + lay->tick + 16, y + (h - th) / 2, lay->body, INK, row_text[i], wide - lay->tick - 16);
@@ -693,7 +713,7 @@ static void draw_working(void)
 {
     static const char *const d[] = {"", ".", "..", "..."};
     char t[24];
-    sprintf(t, "%s%s", working_on == ROW_INSTALL ? "INSTALLING" : "UNINSTALLING", d[dots & 3]);
+    sprintf(t, "%s%s", working_on == ROW_LOGS ? "GETTING THE LOGS" : working_on == ROW_INSTALL ? "INSTALLING" : "UNINSTALLING", d[dots & 3]);
     title(t, INK, 0);
     draw_log();
 }
@@ -718,7 +738,7 @@ static void draw_result(void)
 #define MAXL 8
 #define CAPTURE 6 /* camera, video and CarPlay: never touched */
 
-static void *layer[MAXL], *own, *surf[2];
+static void *gfx, *layer[MAXL], *own, *surf[2], *panel_surf[2]; /* the panel waits there while the logs have the whole screen */
 static int nl, mine = -1, front, home = -1;
 static int was_src[4], was_dst[4];
 static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
@@ -733,34 +753,48 @@ static int layer_on(int n, int *src, int *dst)
     return le32(b) != 0;
 }
 
-/* draws rows top to bottom - 1, on the hidden picture when there are two (with one, only the band changes on screen) */
-static void paint(int top, int bottom)
+static int start_painting(void) /* on the hidden picture when there are two, else right on the one that shows */
 {
     int b = surf[1] ? !front : 0;
-    if (mine < 0) return;
-    if (surf[1]) { top = 0; bottom = H; }
+    if (mine < 0 || gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return 0;
+    front = b;
+    return 1;
+}
+
+static void draw_part(int left, int top, int right, int bottom) /* up to right and bottom */
+{
+    if (surf[1]) { left = top = 0; right = W; bottom = H; }
+    clip_left = left < 0 ? 0 : left; clip_right = right > W ? W : right;
     clip_top = top < 0 ? 0 : top; clip_bottom = bottom > H ? H : bottom;
-    if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     background();
     if (screen == STARTING) draw_starting();
     else if (screen == MAIN) draw_main();
     else if (screen == WORKING) draw_working();
     else if (screen == RESULT) draw_result();
     else if (screen == RESTARTING) title("RESTARTING", INK, 0);
+    else if (screen == LIST) draw_list();
+    else if (screen == GRAPH) draw_graph();
     else draw_failed();
+}
+
+static void show_painting(void)
+{
     gf_draw_flush(ctx); gf_draw_end(ctx);
-    front = b;
     gf_layer_set_surfaces(own, &surf[front], 1);
     gf_layer_update(own, 0);
 }
+
+static void paint(int top, int bottom) { if (start_painting()) { draw_part(0, top, W, bottom); show_painting(); } }
 
 static void drop(void)
 {
     if (ctx) gf_context_free(ctx);
     if (surf[1]) gf_surface_free(surf[1]);
     if (surf[0]) gf_surface_free(surf[0]);
+    if (panel_surf[1]) gf_surface_free(panel_surf[1]);
+    if (panel_surf[0]) gf_surface_free(panel_surf[0]);
     if (own) gf_layer_detach(own);
-    ctx = surf[0] = surf[1] = own = 0;
+    ctx = surf[0] = surf[1] = panel_surf[0] = panel_surf[1] = own = 0;
     mine = -1;
 }
 
@@ -840,6 +874,59 @@ static int show_screen(void *disp) /* a free layer in front of everything: the w
     return -1;
 }
 
+static void place(const struct look *l) /* on the screen with the next painting */
+{
+    int x = (SW - l->w) / 2, y = (SH - l->h) / 2;
+    lay = l;
+    W = l->w; H = l->h;
+    gf_layer_set_src_viewport(own, 0, 0, W - 1, H - 1);
+    gf_layer_set_dst_viewport(own, x, y, x + W - 1, y + H - 1);
+}
+
+/* the graphics memory has zones. Ours has 3 MB, too little for the whole screen. BMW's layermanager gives programs two whole */
+/* screens from zone 1, which has 34 MB. We take one while the logs are open, without it they stay in the panel */
+#define OUR_ZONE 0
+#define BIG_ZONE 1
+
+static const struct look *panel_look;
+
+static void big_screen(void)
+{
+    void *big = 0;
+    int rc;
+    if (mine < 0 || W >= wide.w || SW != wide.w || SH != wide.h) return;
+    if ((rc = gf_dev_select_zone(gfx, BIG_ZONE)) == 0) rc = gf_surface_create_layer(&big, &own, 1, 0, wide.w, wide.h, FMT, 0, 1);
+    gf_dev_select_zone(gfx, OUR_ZONE);
+    LOG("logs: whole screen rc=%d\n", rc);
+    if (rc != 0 || !big) return;
+    panel_surf[0] = surf[0]; panel_surf[1] = surf[1];
+    panel_look = lay;
+    surf[0] = big; surf[1] = 0;
+    place(&wide);
+}
+
+static void small_screen(void)
+{
+    void *big = surf[0];
+    surf[0] = panel_surf[0]; surf[1] = panel_surf[1];
+    panel_surf[0] = panel_surf[1] = 0;
+    front = 0;
+    place(panel_look);
+    paint(0, H);
+    usleep(50000); /* the big one is off the screen by now */
+    gf_surface_free(big);
+    LOG("logs: back to %dx%d\n", W, H);
+}
+
+/* the reversing camera, video and CarPlay have a layer of their own under ours. When it comes on the logs make way */
+static int video_came(void)
+{
+    static int was = 1;
+    int src[4], dst[4], now = nl > CAPTURE ? layer_on(CAPTURE, src, dst) > 0 : 0, came = now && !was;
+    was = now;
+    return came;
+}
+
 static void hide_screen(void *disp)
 {
     int n = mine, rc;
@@ -915,7 +1002,7 @@ static void back_to_main(void)
     screen = MAIN;
     focus = 0;
     build_rows();
-    want(0, H);
+    if (panel_surf[0]) small_screen(); else want(0, H);
 }
 
 /* only comes back when the restart failed */
@@ -944,8 +1031,53 @@ static int pick(void)
     working_on = kind;
     log_from = log_lines();
     ntail = 0;
-    if (ask(kind == ROW_INSTALL ? "install" : "uninstall") != 0) { LOG("could not ask menu.sh\n"); return 1; }
+    if (ask(kind == ROW_LOGS ? "logs" : kind == ROW_INSTALL ? "install" : "uninstall") != 0) { LOG("could not ask menu.sh\n"); return 1; }
     screen = WORKING;
+    return 0;
+}
+
+#define LOGS_IDLE_S 600 /* time to look at a graph */
+
+/* only what the line moved over is drawn again, and the numbers in the list */
+static void slide_line(int turned)
+{
+    int was = line_x(line), now, left, right;
+    move_line(turned);
+    now = line_x(line);
+    if (surf[1]) { want(0, H); return; }
+    left = now < was ? now : was; right = now < was ? was : now;
+    if (!start_painting()) return;
+    if (role == MARKING) draw_part(0, SAYS_TOP, side.x - 12, SAYS_BOTTOM);
+    if (role == MARKING || right - left < 3 * DOT) draw_part(left - DOT, plot.y - DOT, right + DOT + 2, plot.y + plot.h + 7);
+    else {
+        draw_part(was - DOT, plot.y - DOT, was + DOT + 2, plot.y + plot.h + 7);
+        draw_part(now - DOT, plot.y - DOT, now + DOT + 2, plot.y + plot.h + 7);
+    }
+    draw_part(side.x + 14 + 4 * 6 * side.scale, side.y, W, side.y + side.h);
+    draw_part(side.x + 14 + 8 * 6 * side.scale, side.y + 2 * side.h, W, side.y + (ncols + 2) * side.h);
+    show_painting();
+}
+
+/* 1 = close the menu */
+static int look_at_logs(int turned, int pressed, int back)
+{
+    if (screen == LIST) {
+        if (back || (pressed && log_focus == nlogs)) { if (f.only_logs) return 1; back_to_main(); return 0; }
+        if (!pressed) { turn_list(turned); want(BODY_TOP, H); return 0; }
+        open_log();
+        screen = GRAPH;
+    } else if (log_problem) {
+        if (pressed || back) screen = LIST;
+    } else if (role == CHOOSING) {
+        if (back) role = LINE_MOVES;
+        else if (pressed) pick_chosen();
+        else { choose(turned); if (!surf[1]) { if (start_painting()) { draw_part(side.x - 6, side.y, W, H); show_painting(); } return 0; } }
+    } else if (back) {
+        if (role == MARKING) role = LINE_MOVES; else if (zoomed) whole_log(); else screen = LIST;
+    } else if (pressed) {
+        if (role == MARKING) zoom_in(); else { role = CHOOSING; chosen = !can_zoom(); }
+    } else { slide_line(turned); return 0; }
+    want(0, H);
     return 0;
 }
 
@@ -955,6 +1087,7 @@ static void run_menu(void *disp)
     int tick, turned, pressed, back, log_seen = 0, raised = 0;
     long started = time(0), last_input = started;
     screen = MAIN;
+    if (f.only_logs) { working_on = ROW_LOGS; ntail = 0; if (ask("logs") == 0) screen = WORKING; }
     want(0, H);
     for (tick = 0; !stopping; ++tick) {
         long now = time(0);
@@ -976,7 +1109,15 @@ static void run_menu(void *disp)
                 if (n != log_seen) want(BODY_TOP, BODY_BOTTOM);
                 log_seen = n;
             }
-            if (rc >= 0) {
+            if (rc >= 0 && working_on == ROW_LOGS) {
+                unlink(file("done"));
+                read_list();
+                LOG("%ld s logs: %d\n", now - started, nlogs);
+                screen = LIST;
+                big_screen();
+                last_input = now;
+                want(0, H);
+            } else if (rc >= 0) {
                 result = rc;
                 unlink(file("done"));
                 log_lines();
@@ -987,6 +1128,11 @@ static void run_menu(void *disp)
                 want(0, H);
                 LOG("%ld s %s: %s\n", now - started, working_on == ROW_INSTALL ? "install" : "uninstall", rc == 0 ? "done" : "not done");
             }
+        } else if (screen == LIST || screen == GRAPH) {
+            ++still;
+            if (tick % 8 == 0 && video_came()) { LOG("%ld s closed: video\n", now - started); return; }
+            if (knob < 0 || now - last_input > LOGS_IDLE_S) { LOG("%ld s closed: %s\n", now - started, knob < 0 ? "knob gone" : "idle"); return; }
+            if ((turned || pressed || back) && look_at_logs(turned, pressed, back)) { LOG("%ld s closed: logs\n", now - started); return; }
         } else {
             if (knob < 0 || now - last_input > IDLE_S) return;
             if (turned && nrows) { move_focus(turned); want(BODY_TOP, H); }
@@ -1002,7 +1148,7 @@ static void run_menu(void *disp)
 
 int main(int argc, char **argv)
 {
-    void *dev = 0, *disp = 0;
+    void *disp = 0;
     unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     int i, rc;
 
@@ -1017,8 +1163,8 @@ int main(int argc, char **argv)
     /* the screen first, so there is always something to see */
     memset(dinfo, 0, sizeof dinfo);
     memset(sinfo, 0, sizeof sinfo);
-    if ((rc = gf_dev_attach(&dev, 0, dinfo)) != 0) { dev = 0; LOG("graphics rc=%d\n", rc); goto end; }
-    if ((rc = gf_display_attach(&disp, dev, 0, sinfo)) != 0) { disp = 0; LOG("display rc=%d\n", rc); goto end; }
+    if ((rc = gf_dev_attach(&gfx, 0, dinfo)) != 0) { gfx = 0; LOG("graphics rc=%d\n", rc); goto end; }
+    if ((rc = gf_display_attach(&disp, gfx, 0, sinfo)) != 0) { disp = 0; LOG("display rc=%d\n", rc); goto end; }
     SW = sinfo[8] | sinfo[9] << 8;
     SH = sinfo[10] | sinfo[11] << 8;
     LOG("display %dx%d\n", SW, SH);
@@ -1050,7 +1196,7 @@ end:
     for (i = 0; i < nl; ++i) gf_layer_detach(layer[i]);
     if (as >= 0) close(as);
     if (disp) gf_display_detach(disp);
-    if (dev) gf_dev_detach(dev);
+    if (gfx) gf_dev_detach(gfx);
     LOG("done\n");
     if (lg) fclose(lg);
     return 0;
