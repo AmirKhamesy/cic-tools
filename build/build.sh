@@ -1,9 +1,10 @@
 #!/bin/sh
-# builds one app (apps/NAME/main.c), install tool (install/NAME.c) or the HMI plugin (install/plugin.c, as CicTools.so) for the CIC (QNX 6.3, SH4) with GCC 14 in Docker: ./build/build.sh volume
+# builds one app (apps/NAME/main.c, for screen apps/monitor/screen/main.c), install tool (install/NAME.c) or the HMI plugin (install/plugin.c, as CicTools.so) for the CIC (QNX 6.3, SH4) with GCC 14 in Docker: ./build/build.sh volume
 set -e
 cd "$(dirname "$0")/.."
 A=${1:?usage: ./build/build.sh NAME}
 S=apps/$A/main.c
+[ "$A" = screen ] && S=apps/monitor/screen/main.c
 [ -f "$S" ] || S=install/$A.c
 [ -f "$S" ] || { echo "no apps/$A/main.c or install/$A.c"; exit 1; }
 OUT=$A

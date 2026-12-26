@@ -18,8 +18,8 @@ def ids(*path):
     return {int(e.get("id")) for p in path for e in app.findall(p)}
 
 
-def when(number):  # BMW's property 1 is grey or not, 3 is there or not
-    return [int(p.find("condition").get("conditionModel")) for p in app.iter("property") if p.get("id") == number]
+def can_be_grey():  # BMW's property 1
+    return sorted(int(p.find("condition").get("conditionModel")) for p in app.iter("property") if p.get("id") == "1")
 
 
 every = [int(e.get("id")) for e in app.iter() if e.get("id") and e.tag != "property"]
@@ -31,9 +31,6 @@ check(all(int(e.get(m)) in models for e in rows for m in ("model", "textModel") 
 check(all(int(e.get("target")) in pages for e in app.iter("hmiAction")), "every link goes to a page")
 
 used = {int(n) for e in re.findall(r"^enum \{(.*?)\};", code, re.M | re.S) for n in re.findall(r"= (\d+)", e)}
-for first in re.findall(r"EACH_\w+ = (\d+)", code):
-    used |= set(range(int(first), int(first) + 13))
-check(when("3") == list(range(161, 174)), "every value can be hidden")
-check(sorted(when("1")) == [273, 274], "copy and open graphs can be grey")
+check(can_be_grey() == [273, 274], "copy and open graphs can be grey")
 check(used == {int(e.get("id")) for e in app.iter("raAction")} | models | pages, "plugin.c knows the same numbers")
 sys.exit(fails != 0)

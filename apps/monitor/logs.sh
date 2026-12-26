@@ -86,7 +86,8 @@ list() {
   done
   echo .
  } > "$TO.$$" 2> /dev/null
- mv -f "$TO.$$" "$TO"
+ cp "$TO.$$" "$TO" # /tmp can not rename
+ rm -f "$TO.$$"
 }
 
 # another page came up, or this one again

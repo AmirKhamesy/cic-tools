@@ -6,49 +6,12 @@ extern int fprintf(FILE *, const char *, ...);
 extern int fflush(FILE *);
 extern int fclose(FILE *);
 extern char *fgets(char *, int, FILE *);
-extern int sprintf(char *, const char *, ...);
-extern void *memset(void *, int, unsigned long);
 extern int unlink(const char *);
 extern int access(const char *, int);
 extern long time(long *);
-extern int usleep(unsigned);
 extern void (*signal(int, void (*)(int)))(int);
-extern int open64(const char *, int, ...);
-extern int close(int);
-extern int read(int, void *, unsigned);
-extern int write(int, const void *, unsigned);
-extern long long lseek64(int, long long, int);
-extern int devctl(int, int, void *, unsigned, int *);
 extern void sync(void);
 extern int sysmgr_reboot(void);
-
-extern int gf_dev_attach(void **, const char *, void *);
-extern int gf_dev_select_zone(void *, int);
-extern void gf_dev_detach(void *);
-extern int gf_display_attach(void **, void *, unsigned, void *);
-extern void gf_display_detach(void *);
-extern int gf_display_get_layer_order(void *, unsigned, unsigned *);
-extern int gf_display_set_layer_order(void *, unsigned *, unsigned);
-extern int gf_layer_attach(void **, void *, unsigned, unsigned);
-extern void gf_layer_detach(void *);
-extern int gf_layer_query_state(void *, void *);
-extern void gf_layer_enable(void *);
-extern void gf_layer_disable(void *);
-extern void gf_layer_set_surfaces(void *, void **, int);
-extern void gf_layer_set_src_viewport(void *, int, int, int, int);
-extern void gf_layer_set_dst_viewport(void *, int, int, int, int);
-extern void gf_layer_set_blending(void *, const void *);
-extern int gf_layer_update(void *, unsigned);
-extern int gf_surface_create_layer(void **, void **, int, int, int, int, unsigned, void *, unsigned);
-extern void gf_surface_free(void *);
-extern int gf_context_create(void **);
-extern void gf_context_free(void *);
-extern int gf_context_set_surface(void *, void *);
-extern void gf_context_set_fgcolor(void *, unsigned);
-extern int gf_draw_begin(void *);
-extern void gf_draw_end(void *);
-extern int gf_draw_flush(void *);
-extern void gf_draw_rect(void *, int, int, int, int);
 
 static FILE *lg;
 static int loglines;
@@ -56,17 +19,6 @@ static int loglines;
 
 static volatile int stopping;
 static void on_signal(int s) { (void)s; stopping = 1; }
-static unsigned le32(const unsigned char *p) { return (unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24; }
-
-static int ends_with(const char *s, const char *e)
-{
-    int a = 0, b = 0;
-    while (s[a]) ++a;
-    while (e[b]) ++b;
-    if (b > a) return 0;
-    for (a -= b; *e; ++e, ++a) if (s[a] != *e) return 0;
-    return 1;
-}
 
 static int starts_with(const char *s, const char *p)
 {
@@ -74,205 +26,8 @@ static int starts_with(const char *s, const char *p)
     return 1;
 }
 
-/* the knob, read from BMW's HmiMain */
-
-#define H_HEADER 0x8040000u
-#define H_CODE 0x1139924u /* code size in the header, at +0x84 */
-#define H_DATA 0x917a924u /* where the data starts, at +0x9c */
-#define CONTROLLER 0x0917eb60u /* first word of the knob's controller (CMainMenuCCSController) */
-#define TURNS 0x0920c874u /* first word of what the knob last sent: turns (CccsRotaryEncoder) */
-#define PRESSES 0x0920c830u /* and presses (CccsPushButton) */
-#define C_MODE 0xb4u /* the controller's power mode: it only acts on the knob in modes 3 to 5 */
-#define C_COPY 0x44u /* points to the controller's own copy of the knob position, at +0x22 */
-#define COPY_POS 0x22u
-#define T_POS 0x84u /* count byte, then the position at +0x86 */
-#define PAIR 0x94u /* from the turns to the presses, side by side in memory */
-#define P_COUNT 0x84u
-#define P_STATE 0x88u /* 1 pressed, 0 let go */
-#define P_FIELD 0x90u /* 0x1e the knob, 0 the keys around it */
-#define P_BITS 0x94u
-#define FIELD_KNOB 0x1eu
-#define KEY_BACK 2u
-#define HELD_MODE 0u /* a mode in which the controller leaves the knob alone */
-#define DCMD_NAME 0x40100803
-#define DCMD_MAPINFO 0x40300802 /* 48 bytes each: address, size, flags */
-#define MAXMAP 1500
-
-static int as = -1;
-static unsigned ctl, turns, presses, copy_at, mode, last_pos, last_count;
-static int held;
-static const unsigned held_mode = HELD_MODE;
-static unsigned char chunk[32768] __attribute__((aligned(8)));
-static unsigned char maps[MAXMAP * 48] __attribute__((aligned(8)));
-
-static int peek(unsigned at, void *to, unsigned n)
-{
-    if (lseek64(as, (long long)at, 0) != (long long)at) return -1;
-    return read(as, to, n) == (int)n ? 0 : -1;
-}
-
-static int poke(unsigned at, const void *from, unsigned n)
-{
-    if (lseek64(as, (long long)at, 0) != (long long)at) return -1;
-    return write(as, from, n) == (int)n ? 0 : -1;
-}
-
-static unsigned word(unsigned at, int *ok)
-{
-    unsigned char b[4] __attribute__((aligned(4)));
-    if (peek(at, b, 4) != 0) { *ok = 0; return 0; }
-    return le32(b);
-}
-
-static int open_hmi(const char *proc) /* 1 = BMW's HmiMain, the version we know, opened for writing */
-{
-    static unsigned char nm[520] __attribute__((aligned(8)));
-    char path[64];
-    int i, rc;
-    for (i = 0; proc[i]; ++i) if (i > 40) return 0;
-    sprintf(path, "%s/as", proc);
-    if ((as = open64(path, 2)) < 0) return 0;
-    memset(nm, 0, sizeof nm);
-    rc = devctl(as, DCMD_NAME, nm, 513, 0);
-    if (rc != 0 || !nm[8] || !ends_with((const char *)nm + 8, "HmiMain")) { close(as); as = -1; return 0; }
-    memset(chunk, 0, 0xa0);
-    rc = peek(H_HEADER, chunk, 0xa0);
-    LOG("%s: %s code size %08x data %08x\n", proc, nm + 8, le32(chunk + 0x84), le32(chunk + 0x9c));
-    if (rc == 0 && le32(chunk) == 0x464c457fu && le32(chunk + 0x84) == H_CODE && le32(chunk + 0x9c) == H_DATA) return 1;
-    close(as); as = -1;
-    return 0;
-}
-
-#define MAXFOUND 6
-
-static void show_progress(int pct);
-
-/* finds the controller and turns that agree on the knob position */
-static void find_knob(void)
-{
-    unsigned found[3][MAXFOUND], total = 0, all = 0;
-    int nfound[3] = {0, 0, 0}, n = 0, i, a, b, ok, pass;
-    if (devctl(as, DCMD_MAPINFO, maps, sizeof maps, &n) != 0 || n <= 0) { LOG("memory list failed\n"); return; }
-    if (n > MAXMAP) n = MAXMAP;
-    for (pass = 0; pass < 2; ++pass)
-    for (i = 0, total = 0; i < n && !stopping; ++i) {
-        const unsigned char *m = maps + i * 48;
-        unsigned at = le32(m), size = le32(m + 8), flags = le32(m + 16), o;
-        if (le32(m + 4) || le32(m + 12) || size > 0x8000000u || (at & 3)) continue;
-        /* private, not a device, read + write, not a stack */
-        if ((flags & 3) != 2 || (flags & 0x10000) || (flags & 0x300) != 0x300 || (flags & 0x1000)) continue;
-        if (total + size > 0x8000000u) continue;
-        total += size;
-        if (pass == 0) { all = total; continue; } /* the first pass only adds up the sizes, for the progress bar */
-        for (o = 0; o < size && !stopping; o += sizeof chunk) {
-            unsigned want = size - o > sizeof chunk ? sizeof chunk : size - o, k;
-            if ((o & 0x7ffff) == 0) show_progress(10 + (int)(85 * ((total - size + o) >> 10) / ((all >> 10) + 1)));
-            if (peek(at + o, chunk, want) != 0) continue;
-            for (k = 0; k + 4 <= want; k += 4) {
-                unsigned w = *(const unsigned *)(const void *)(chunk + k);
-                int kind = w == CONTROLLER ? 0 : w == TURNS ? 1 : w == PRESSES ? 2 : -1;
-                if (kind >= 0 && nfound[kind] < MAXFOUND) found[kind][nfound[kind]++] = at + o + k;
-            }
-            usleep(1000); /* go easy on the CIC */
-        }
-    }
-    LOG("searched %u KB: %d controllers, %d turns, %d presses\n", total >> 10, nfound[0], nfound[1], nfound[2]);
-    /* stray copies of these first words exist, only the real turns and presses are a pair */
-    for (b = n = 0; b < nfound[1]; ++b)
-        for (a = 0; a < nfound[2]; ++a)
-            if (found[2][a] == found[1][b] + PAIR) { found[1][n++] = found[1][b]; break; }
-    nfound[1] = n;
-    for (a = 0; a < nfound[0]; ++a)
-        for (b = 0; b < nfound[1]; ++b) {
-            unsigned c = found[0][a], t = found[1][b], md, copy, pos;
-            ok = 1;
-            md = word(c + C_MODE, &ok);
-            copy = word(c + C_COPY, &ok) + COPY_POS;
-            pos = word(t + T_POS, &ok) >> 16;
-            LOG("controller 0x%x mode %u, turns 0x%x position %u\n", c, md, t, pos);
-            if (!ok || md < 3 || md > 5 || (copy & 1) || (word(copy - 2, &ok) >> 16) != pos || !ok) continue;
-            ctl = c; turns = t; copy_at = copy; presses = t + PAIR;
-            LOG("knob: controller 0x%x, turns 0x%x, presses 0x%x\n", ctl, turns, presses);
-            return;
-        }
-    /* no copy that matches: the knob still works, it may only jump once the menu closes */
-    for (a = 0; a < nfound[0] && nfound[1]; ++a) {
-        unsigned md;
-        ok = 1;
-        md = word(found[0][a] + C_MODE, &ok);
-        if (!ok || md < 3 || md > 5) continue;
-        ctl = found[0][a]; turns = found[1][0]; presses = turns + PAIR; copy_at = 0;
-        LOG("knob: controller 0x%x, turns 0x%x, presses 0x%x, its position copy not found\n", ctl, turns, presses);
-        return;
-    }
-}
-
-static int take_knob(void)
-{
-    int ok = 1;
-    mode = word(ctl + C_MODE, &ok);
-    if (!ok || mode < 3 || mode > 5) { LOG("knob: power mode %u, not taken\n", mode); return -1; }
-    last_pos = word(turns + T_POS, &ok) >> 16;
-    last_count = word(presses + P_COUNT, &ok) & 0xff;
-    if (!ok || poke(ctl + C_MODE, &held_mode, 4) != 0) { LOG("knob: could not take it\n"); return -1; }
-    held = 1;
-    LOG("knob: taken from power mode %u at position %u\n", mode, last_pos);
-    return 0;
-}
-
-/* so HmiMain never sees half a press */
-static void wait_for_let_go(void)
-{
-    int i, ok = 1;
-    for (i = 0; i < 50 && held; ++i) {
-        if (word(presses + P_STATE, &ok) == 0 || !ok) return;
-        usleep(30000);
-    }
-}
-
-static void give_knob_back(void)
-{
-    int ok = 1;
-    unsigned now;
-    unsigned short pos;
-    if (!held) return;
-    held = 0;
-    now = word(ctl + C_MODE, &ok);
-    if (!ok || now != HELD_MODE) { LOG("knob: HmiMain set power mode %u itself, left as it is\n", now); return; }
-    pos = (unsigned short)(word(turns + T_POS, &ok) >> 16);
-    if (ok && copy_at) poke(copy_at, &pos, 2);
-    LOG("knob: given back, power mode %u, rc=%d\n", mode, poke(ctl + C_MODE, &mode, 4));
-}
-
-/* turns since the last call, and whether the knob or BACK was pressed; -1 = the knob is no longer ours */
-static int read_knob(int *turned, int *pressed, int *back)
-{
-    int ok = 1;
-    unsigned w, count, now;
-    *turned = *pressed = *back = 0;
-    now = word(ctl + C_MODE, &ok);
-    if (!ok) return -1;
-    if (now != HELD_MODE) {
-        if (now < 3 || now > 5) { LOG("knob: HmiMain went to power mode %u\n", now); held = 0; return -1; }
-        mode = now; /* HmiMain changed modes while awake: keep holding */
-        poke(ctl + C_MODE, &held_mode, 4);
-    }
-    w = word(turns + T_POS, &ok) >> 16;
-    *turned = (short)(unsigned short)(w - last_pos);
-    last_pos = w;
-    count = word(presses + P_COUNT, &ok) & 0xff;
-    if (count != last_count) {
-        unsigned state = word(presses + P_STATE, &ok), field = word(presses + P_FIELD, &ok), bits = word(presses + P_BITS, &ok);
-        int steps = (int)((count - last_count) & 0xff);
-        last_count = count;
-        /* acts when pressed down, or on a let go when the press itself was missed */
-        if (state == 1 || steps >= 2) {
-            if (field == FIELD_KNOB && (bits & 1)) *pressed = 1;
-            if (field == 0 && (bits & KEY_BACK)) *back = 1;
-        }
-    }
-    return ok ? 0 : -1;
-}
+#include "../shared/knob.h"
+#include "../shared/layer.h"
 
 /* what menu.sh found, and talking to it */
 
@@ -283,7 +38,7 @@ static const char *files;
 static char path_buf[160];
 static struct facts {
     char stick[24], installed[24], coding[12], software[12], usb[48], log[96];
-    int half, held, napps, logs, only_logs, boot; /* boot: 0 did not start, 1 started, 2 starts next time, 3 only loaded */
+    int half, held, napps, boot; /* boot: 0 did not start, 1 started, 2 starts next time, 3 only loaded */
     char app[MAXAPPS][24];
 } f;
 static int picked[MAXAPPS];
@@ -315,8 +70,6 @@ static int read_facts(void)
         else if (starts_with(line, "software ")) copy_word(f.software, sizeof f.software, line + 9);
         else if (starts_with(line, "usb ")) copy_word(f.usb, sizeof f.usb, line + 4);
         else if (starts_with(line, "log ")) copy_word(f.log, sizeof f.log, line + 4);
-        else if (starts_with(line, "logs")) f.logs = 1;
-        else if (starts_with(line, "only logs")) f.only_logs = 1;
         else if (starts_with(line, "half")) f.half = 1;
         else if (starts_with(line, "held")) f.held = 1;
         else if (starts_with(line, "boot started")) f.boot = 1;
@@ -395,7 +148,6 @@ static int log_lines(void)
 
 /* drawing */
 
-#define FMT 0x1420 /* BGRA8888 */
 #define BG_TOP 0x2b2d31u /* CIC menu: charcoal, a little lighter at the top */
 #define BG_BOTTOM 0x0f1012u
 #define RULE 0x45474cu
@@ -467,8 +219,7 @@ static const unsigned char font[128][7] = {
     ['_'] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f},
 };
 
-static void *ctx;
-static int W, H, SW, SH, clip_left, clip_top, clip_right, clip_bottom; /* panel and screen size; only the clip part is drawn */
+static int W, H, clip_top, clip_bottom; /* panel size; only rows in the clip band are drawn */
 
 /* where things go: the whole screen, or a smaller panel when the CIC has no room for a bigger picture */
 struct look {
@@ -483,9 +234,9 @@ static void color(unsigned c) { gf_context_set_fgcolor(ctx, 0xff000000u | c); }
 
 static void box(int x, int y, int w, int h)
 {
-    if (x < clip_left) { w -= clip_left - x; x = clip_left; }
+    if (x < 0) { w += x; x = 0; }
     if (y < clip_top) { h -= clip_top - y; y = clip_top; }
-    if (x + w > clip_right) w = clip_right - x;
+    if (x + w > W) w = W - x;
     if (y + h > clip_bottom) h = clip_bottom - y;
     if (w <= 0 || h <= 0) return;
     gf_draw_rect(ctx, x, y, x + w - 1, y + h - 1);
@@ -550,28 +301,11 @@ static void title(const char *t, unsigned c, const char *right)
 
 static void footer(const char *t) { text(lay->left, lay->foot_y, lay->small, DIM, t, W - 2 * lay->left); }
 
-static void focus_frame(int y, int h, int wide)
-{
-    if (h < line_h(lay->body) + 10) { /* tight rows get a thin frame */
-        color(AMBER); box(lay->left - 10, y, wide + 20, h);
-        color(FOCUS_FILL); box(lay->left - 8, y + 2, wide + 16, h - 4);
-        return;
-    }
-    color(FOCUS_EDGE); box(lay->left - 12, y, wide + 24, h);
-    color(AMBER); box(lay->left - 10, y + 2, wide + 20, h - 4);
-    color(FOCUS_FILL); box(lay->left - 8, y + 4, wide + 16, h - 8);
-}
-
-/* for the logs: more room for the graphs */
-static const struct look wide = {1280, 480, 3, 3, 2, 28, 16, 46, 66, 38, 330, 218, 232, 44, 452, 26, 26};
-
-#include "logs.h"
-
 /* the screens */
 
-enum { STARTING, MAIN, WORKING, RESULT, RESTARTING, FAILED, LIST, GRAPH };
-enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE, ROW_RESTART, ROW_BACK, ROW_LOGS };
-#define MAXROWS (MAXAPPS + 4)
+enum { STARTING, MAIN, WORKING, RESULT, RESTARTING, FAILED };
+enum { ROW_APP, ROW_INSTALL, ROW_UNINSTALL, ROW_CLOSE, ROW_RESTART, ROW_BACK };
+#define MAXROWS (MAXAPPS + 3)
 
 static int screen = STARTING, focus, nrows, row_kind[MAXROWS], row_app[MAXROWS], row_on[MAXROWS], result, working_on, dots;
 static int progress, closes_in;
@@ -608,10 +342,6 @@ static void build_rows(void)
     if (f.installed[0] || f.half) {
         sprintf(row_text[nrows], "UNINSTALL");
         row_kind[nrows] = ROW_UNINSTALL; row_on[nrows] = 1; ++nrows;
-    }
-    if (f.logs) {
-        sprintf(row_text[nrows], "VIEW LOGS");
-        row_kind[nrows] = ROW_LOGS; row_on[nrows] = 1; ++nrows;
     }
     sprintf(row_text[nrows], "CLOSE");
     row_kind[nrows] = ROW_CLOSE; row_on[nrows] = 1; ++nrows;
@@ -650,10 +380,14 @@ static void draw_rows(int top, int bottom)
     int i, gap, h, wide = W - 2 * lay->left, th = line_h(lay->body);
     gap = (bottom - top) / (nrows ? nrows : 1);
     if (gap > lay->row_step) gap = lay->row_step;
-    h = gap < th + 14 ? gap : gap - 6; /* no space between rows when they are tight */
+    h = gap - 6;
     for (i = 0; i < nrows; ++i) {
         int y = top + i * gap;
-        if (i == focus) focus_frame(y, h, wide);
+        if (i == focus) {
+            color(FOCUS_EDGE); box(lay->left - 12, y, wide + 24, h);
+            color(AMBER); box(lay->left - 10, y + 2, wide + 20, h - 4);
+            color(FOCUS_FILL); box(lay->left - 8, y + 4, wide + 16, h - 8);
+        }
         if (row_kind[i] == ROW_APP) {
             tick_box(lay->left, y + (h - lay->tick) / 2, picked[row_app[i]]);
             text(lay->left + lay->tick + 16, y + (h - th) / 2, lay->body, INK, row_text[i], wide - lay->tick - 16);
@@ -713,7 +447,7 @@ static void draw_working(void)
 {
     static const char *const d[] = {"", ".", "..", "..."};
     char t[24];
-    sprintf(t, "%s%s", working_on == ROW_LOGS ? "GETTING THE LOGS" : working_on == ROW_INSTALL ? "INSTALLING" : "UNINSTALLING", d[dots & 3]);
+    sprintf(t, "%s%s", working_on == ROW_INSTALL ? "INSTALLING" : "UNINSTALLING", d[dots & 3]);
     title(t, INK, 0);
     draw_log();
 }
@@ -733,93 +467,29 @@ static void draw_result(void)
     footer("PRESS THE IDRIVE TO GO BACK");
 }
 
-/* our layer */
+/* our picture in front of the iDrive */
 
-#define MAXL 8
-#define CAPTURE 6 /* camera, video and CarPlay: never touched */
+static int front; /* which of the two shows */
 
-static void *gfx, *layer[MAXL], *own, *surf[2], *panel_surf[2]; /* the panel waits there while the logs have the whole screen */
-static int nl, mine = -1, front, home = -1;
-static int was_src[4], was_dst[4];
-static const unsigned char opaque[40] __attribute__((aligned(8))) = {[16] = 0xff};
-
-static int layer_on(int n, int *src, int *dst)
-{
-    unsigned char b[512] __attribute__((aligned(8)));
-    int i;
-    memset(b, 0, sizeof b);
-    if (gf_layer_query_state(layer[n], b) != 0) return -1;
-    for (i = 0; i < 4; ++i) { src[i] = (int)le32(b + 16 + 4 * i); dst[i] = (int)le32(b + 32 + 4 * i); }
-    return le32(b) != 0;
-}
-
-static int start_painting(void) /* on the hidden picture when there are two, else right on the one that shows */
+/* draws rows top to bottom - 1, on the hidden picture when there are two (with one, only the band changes on screen) */
+static void paint(int top, int bottom)
 {
     int b = surf[1] ? !front : 0;
-    if (mine < 0 || gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return 0;
-    front = b;
-    return 1;
-}
-
-static void draw_part(int left, int top, int right, int bottom) /* up to right and bottom */
-{
-    if (surf[1]) { left = top = 0; right = W; bottom = H; }
-    clip_left = left < 0 ? 0 : left; clip_right = right > W ? W : right;
+    if (mine < 0) return;
+    if (surf[1]) { top = 0; bottom = H; }
     clip_top = top < 0 ? 0 : top; clip_bottom = bottom > H ? H : bottom;
+    if (gf_context_set_surface(ctx, surf[b]) != 0 || gf_draw_begin(ctx) != 0) return;
     background();
     if (screen == STARTING) draw_starting();
     else if (screen == MAIN) draw_main();
     else if (screen == WORKING) draw_working();
     else if (screen == RESULT) draw_result();
     else if (screen == RESTARTING) title("RESTARTING", INK, 0);
-    else if (screen == LIST) draw_list();
-    else if (screen == GRAPH) draw_graph();
     else draw_failed();
-}
-
-static void show_painting(void)
-{
     gf_draw_flush(ctx); gf_draw_end(ctx);
+    front = b;
     gf_layer_set_surfaces(own, &surf[front], 1);
     gf_layer_update(own, 0);
-}
-
-static void paint(int top, int bottom) { if (start_painting()) { draw_part(0, top, W, bottom); show_painting(); } }
-
-static void drop(void)
-{
-    if (ctx) gf_context_free(ctx);
-    if (surf[1]) gf_surface_free(surf[1]);
-    if (surf[0]) gf_surface_free(surf[0]);
-    if (panel_surf[1]) gf_surface_free(panel_surf[1]);
-    if (panel_surf[0]) gf_surface_free(panel_surf[0]);
-    if (own) gf_layer_detach(own);
-    ctx = surf[0] = surf[1] = panel_surf[0] = panel_surf[1] = own = 0;
-    mine = -1;
-}
-
-static int get_order(void *disp, unsigned *o)
-{
-    int i, seen = 0;
-    if (gf_display_get_layer_order(disp, (unsigned)nl, o) != 0) return -1;
-    for (i = 0; i < nl; ++i) { if (o[i] >= (unsigned)nl) return -1; seen |= 1 << o[i]; }
-    return seen == (1 << nl) - 1 ? 0 : -1;
-}
-
-static int move_to(void *disp, int n, int where)
-{
-    unsigned o[MAXL], w[MAXL + 1];
-    int i, k = 0;
-    if (n < 0 || get_order(disp, o) != 0) return -1;
-    if (o[where] == (unsigned)n) return 0;
-    for (i = 0; i < nl; ++i) if (o[i] == (unsigned)n && home < 0) home = i;
-    for (i = 0; i < nl; ++i) {
-        if (k == where) w[k++] = (unsigned)n;
-        if (o[i] != (unsigned)n) w[k++] = o[i];
-    }
-    if (k == where) w[k++] = (unsigned)n;
-    if (k != nl) return -1;
-    return gf_display_set_layer_order(disp, w, 0) == 0 ? 1 : -1;
 }
 
 /* pictures for one layer in the size of a look, 0 = at least one */
@@ -834,109 +504,30 @@ static int make_pictures(int n, const struct look *l)
     return surf[0] ? 0 : -1;
 }
 
-static int show_screen(void *disp) /* a free layer in front of everything: the whole screen, or a panel in its middle */
+static int show_screen(void) /* a free layer in front of everything: the whole screen, or a panel in its middle */
 {
-    static const int pick[] = {5, 4, 3, 1, 7};
     const struct look *looks[3];
-    unsigned i;
-    int rc, k, x, y, nlooks = 0;
+    int rc, i, k, nlooks = 0;
     if (SW >= full.w && SH >= full.h) looks[nlooks++] = &full;
     looks[nlooks++] = &panel;
     looks[nlooks++] = &small;
-    for (i = 0; i < sizeof pick / sizeof pick[0]; ++i) {
-        int n = pick[i], src[4], dst[4], on;
-        if (n >= nl || n == CAPTURE) continue;
-        if ((on = layer_on(n, src, dst)) != 0) { LOG("layer %d: %s\n", n, on > 0 ? "in use" : "state unreadable"); continue; }
-        if ((rc = gf_layer_attach(&own, disp, (unsigned)n, 1)) != 0) { own = 0; LOG("layer %d: attach rc=%d\n", n, rc); continue; }
+    for (i = 0; i < OUR_LAYERS; ++i) {
+        if (take_layer(our_layers[i]) != 0) continue;
         for (k = 0; k < nlooks; ++k) {
-            if (make_pictures(n, looks[k]) == 0) break;
+            if (make_pictures(mine, looks[k]) == 0) break;
             if (surf[0]) { gf_surface_free(surf[0]); surf[0] = 0; }
         }
         if (k == nlooks) { drop(); continue; }
-        if ((rc = gf_context_create(&ctx)) != 0) { ctx = 0; LOG("layer %d: drawing rc=%d\n", n, rc); drop(); continue; }
+        if ((rc = gf_context_create(&ctx)) != 0) { ctx = 0; LOG("layer %d: drawing rc=%d\n", mine, rc); drop(); continue; }
         lay = looks[k];
         W = lay->w; H = lay->h;
-        x = (SW - W) / 2; y = (SH - H) / 2;
-        for (k = 0; k < 4; ++k) { was_src[k] = src[k]; was_dst[k] = dst[k]; }
-        mine = n;
         paint(0, H);
-        gf_layer_set_src_viewport(own, 0, 0, W - 1, H - 1);
-        gf_layer_set_dst_viewport(own, x, y, x + W - 1, y + H - 1);
-        gf_layer_set_blending(own, opaque);
-        gf_layer_enable(own);
-        rc = gf_layer_update(own, 0);
-        LOG("layer %d: shown %dx%d, %d pictures, rc=%d, to the front %d\n", n, W, H, surf[1] ? 2 : 1, rc, move_to(disp, n, nl - 1));
-        if (rc == 0) return 0;
+        if (show_layer(W, H) == 0) return 0;
         gf_layer_disable(own); gf_layer_update(own, 0);
         drop();
     }
     LOG("no layer could show the menu\n");
     return -1;
-}
-
-static void place(const struct look *l) /* on the screen with the next painting */
-{
-    int x = (SW - l->w) / 2, y = (SH - l->h) / 2;
-    lay = l;
-    W = l->w; H = l->h;
-    gf_layer_set_src_viewport(own, 0, 0, W - 1, H - 1);
-    gf_layer_set_dst_viewport(own, x, y, x + W - 1, y + H - 1);
-}
-
-/* the graphics memory has zones. Ours has 3 MB, too little for the whole screen. BMW's layermanager gives programs two whole */
-/* screens from zone 1, which has 34 MB. We take one while the logs are open, without it they stay in the panel */
-#define OUR_ZONE 0
-#define BIG_ZONE 1
-
-static const struct look *panel_look;
-
-static void big_screen(void)
-{
-    void *big = 0;
-    int rc;
-    if (mine < 0 || W >= wide.w || SW != wide.w || SH != wide.h) return;
-    if ((rc = gf_dev_select_zone(gfx, BIG_ZONE)) == 0) rc = gf_surface_create_layer(&big, &own, 1, 0, wide.w, wide.h, FMT, 0, 1);
-    gf_dev_select_zone(gfx, OUR_ZONE);
-    LOG("logs: whole screen rc=%d\n", rc);
-    if (rc != 0 || !big) return;
-    panel_surf[0] = surf[0]; panel_surf[1] = surf[1];
-    panel_look = lay;
-    surf[0] = big; surf[1] = 0;
-    place(&wide);
-}
-
-static void small_screen(void)
-{
-    void *big = surf[0];
-    surf[0] = panel_surf[0]; surf[1] = panel_surf[1];
-    panel_surf[0] = panel_surf[1] = 0;
-    front = 0;
-    place(panel_look);
-    paint(0, H);
-    usleep(50000); /* the big one is off the screen by now */
-    gf_surface_free(big);
-    LOG("logs: back to %dx%d\n", W, H);
-}
-
-/* the reversing camera, video and CarPlay have a layer of their own under ours. When it comes on the logs make way */
-static int video_came(void)
-{
-    static int was = 1;
-    int src[4], dst[4], now = nl > CAPTURE ? layer_on(CAPTURE, src, dst) > 0 : 0, came = now && !was;
-    was = now;
-    return came;
-}
-
-static void hide_screen(void *disp)
-{
-    int n = mine, rc;
-    if (mine < 0) return;
-    gf_layer_disable(own);
-    gf_layer_set_src_viewport(own, was_src[0], was_src[1], was_src[2], was_src[3]);
-    gf_layer_set_dst_viewport(own, was_dst[0], was_dst[1], was_dst[2], was_dst[3]);
-    rc = gf_layer_update(own, 0);
-    drop();
-    LOG("layer %d: off rc=%d, back in place %d\n", n, rc, home >= 0 ? move_to(disp, n, home) : 0);
 }
 
 #define BODY_TOP (lay->rule1 + 2)
@@ -989,6 +580,7 @@ static void fail(const char *why) /* says what went wrong, then closes by itself
 
 #define TICK_MS 30
 #define IDLE_S 120 /* nothing turned or pressed for this long: the menu closes */
+#define KNOB_WAIT_S 8
 
 static void move_focus(int by)
 {
@@ -1002,7 +594,7 @@ static void back_to_main(void)
     screen = MAIN;
     focus = 0;
     build_rows();
-    if (panel_surf[0]) small_screen(); else want(0, H);
+    want(0, H);
 }
 
 /* only comes back when the restart failed */
@@ -1031,63 +623,28 @@ static int pick(void)
     working_on = kind;
     log_from = log_lines();
     ntail = 0;
-    if (ask(kind == ROW_LOGS ? "logs" : kind == ROW_INSTALL ? "install" : "uninstall") != 0) { LOG("could not ask menu.sh\n"); return 1; }
+    if (ask(kind == ROW_INSTALL ? "install" : "uninstall") != 0) { LOG("could not ask menu.sh\n"); return 1; }
     screen = WORKING;
     return 0;
 }
 
-#define LOGS_IDLE_S 600 /* time to look at a graph */
-
-/* only what the line moved over is drawn again, and the numbers in the list */
-static void slide_line(int turned)
+/* the whole screen monitor makes way when it sees the menu, that can take a moment */
+static int wait_for_knob(void)
 {
-    int was = line_x(line), now, left, right;
-    move_line(turned);
-    now = line_x(line);
-    if (surf[1]) { want(0, H); return; }
-    left = now < was ? now : was; right = now < was ? was : now;
-    if (!start_painting()) return;
-    if (role == MARKING) draw_part(0, SAYS_TOP, side.x - 12, SAYS_BOTTOM);
-    if (role == MARKING || right - left < 3 * DOT) draw_part(left - DOT, plot.y - DOT, right + DOT + 2, plot.y + plot.h + 7);
-    else {
-        draw_part(was - DOT, plot.y - DOT, was + DOT + 2, plot.y + plot.h + 7);
-        draw_part(now - DOT, plot.y - DOT, now + DOT + 2, plot.y + plot.h + 7);
+    int i;
+    for (i = 0; i < KNOB_WAIT_S * 10 && !stopping; ++i) {
+        if (take_knob() == 0) return 0;
+        usleep(100000);
     }
-    draw_part(side.x + 14 + 4 * 6 * side.scale, side.y, W, side.y + side.h);
-    draw_part(side.x + 14 + 8 * 6 * side.scale, side.y + 2 * side.h, W, side.y + (ncols + 2) * side.h);
-    show_painting();
-}
-
-/* 1 = close the menu */
-static int look_at_logs(int turned, int pressed, int back)
-{
-    if (screen == LIST) {
-        if (back || (pressed && log_focus == nlogs)) { if (f.only_logs) return 1; back_to_main(); return 0; }
-        if (!pressed) { turn_list(turned); want(BODY_TOP, H); return 0; }
-        open_log();
-        screen = GRAPH;
-    } else if (log_problem) {
-        if (pressed || back) screen = LIST;
-    } else if (role == CHOOSING) {
-        if (back) role = LINE_MOVES;
-        else if (pressed) pick_chosen();
-        else { choose(turned); if (!surf[1]) { if (start_painting()) { draw_part(side.x - 6, side.y, W, H); show_painting(); } return 0; } }
-    } else if (back) {
-        if (role == MARKING) role = LINE_MOVES; else if (zoomed) whole_log(); else screen = LIST;
-    } else if (pressed) {
-        if (role == MARKING) zoom_in(); else { role = CHOOSING; chosen = !can_zoom(); }
-    } else { slide_line(turned); return 0; }
-    want(0, H);
-    return 0;
+    return -1;
 }
 
 /* the menu itself, once the knob is ours */
-static void run_menu(void *disp)
+static void run_menu(void)
 {
     int tick, turned, pressed, back, log_seen = 0, raised = 0;
     long started = time(0), last_input = started;
     screen = MAIN;
-    if (f.only_logs) { working_on = ROW_LOGS; ntail = 0; if (ask("logs") == 0) screen = WORKING; }
     want(0, H);
     for (tick = 0; !stopping; ++tick) {
         long now = time(0);
@@ -1109,15 +666,7 @@ static void run_menu(void *disp)
                 if (n != log_seen) want(BODY_TOP, BODY_BOTTOM);
                 log_seen = n;
             }
-            if (rc >= 0 && working_on == ROW_LOGS) {
-                unlink(file("done"));
-                read_list();
-                LOG("%ld s logs: %d\n", now - started, nlogs);
-                screen = LIST;
-                big_screen();
-                last_input = now;
-                want(0, H);
-            } else if (rc >= 0) {
+            if (rc >= 0) {
                 result = rc;
                 unlink(file("done"));
                 log_lines();
@@ -1128,11 +677,6 @@ static void run_menu(void *disp)
                 want(0, H);
                 LOG("%ld s %s: %s\n", now - started, working_on == ROW_INSTALL ? "install" : "uninstall", rc == 0 ? "done" : "not done");
             }
-        } else if (screen == LIST || screen == GRAPH) {
-            ++still;
-            if (tick % 8 == 0 && video_came()) { LOG("%ld s closed: video\n", now - started); return; }
-            if (knob < 0 || now - last_input > LOGS_IDLE_S) { LOG("%ld s closed: %s\n", now - started, knob < 0 ? "knob gone" : "idle"); return; }
-            if ((turned || pressed || back) && look_at_logs(turned, pressed, back)) { LOG("%ld s closed: logs\n", now - started); return; }
         } else {
             if (knob < 0 || now - last_input > IDLE_S) return;
             if (turned && nrows) { move_focus(turned); want(BODY_TOP, H); }
@@ -1140,7 +684,7 @@ static void run_menu(void *disp)
             else if (pressed && pick()) return;
         }
         if (screen != WORKING && tick % 64 == 0 && access(stick_apps, 0) != 0) { LOG("stick gone\n"); return; }
-        if (tick % 32 == 0 && move_to(disp, mine, nl - 1) > 0 && ++raised <= 20) LOG("%ld s moved to the front again\n", now - started);
+        if (tick % 32 == 0 && move_to(mine, nl - 1) > 0 && ++raised <= 20) LOG("%ld s moved to the front again\n", now - started);
         repaint();
         usleep(TICK_MS * 1000);
     }
@@ -1148,8 +692,6 @@ static void run_menu(void *disp)
 
 int main(int argc, char **argv)
 {
-    void *disp = 0;
-    unsigned char dinfo[512] __attribute__((aligned(8))), sinfo[512] __attribute__((aligned(8)));
     int i, rc;
 
     if (argc < 3) return 2;
@@ -1161,18 +703,10 @@ int main(int argc, char **argv)
     LOG("menu v2 started\n");
 
     /* the screen first, so there is always something to see */
-    memset(dinfo, 0, sizeof dinfo);
-    memset(sinfo, 0, sizeof sinfo);
-    if ((rc = gf_dev_attach(&gfx, 0, dinfo)) != 0) { gfx = 0; LOG("graphics rc=%d\n", rc); goto end; }
-    if ((rc = gf_display_attach(&disp, gfx, 0, sinfo)) != 0) { disp = 0; LOG("display rc=%d\n", rc); goto end; }
-    SW = sinfo[8] | sinfo[9] << 8;
-    SH = sinfo[10] | sinfo[11] << 8;
-    LOG("display %dx%d\n", SW, SH);
+    if (attach_screen() != 0) goto end;
     if (SW < small.w || SH < small.h || SW > 2048 || SH > 1024) { LOG("unexpected screen size\n"); goto end; }
-    for (nl = 0; nl < MAXL && gf_layer_attach(&layer[nl], disp, (unsigned)nl, 1) == 0; ++nl) ;
-    LOG("layers %d\n", nl);
     rc = read_facts();
-    if (show_screen(disp) != 0) goto end;
+    if (show_screen() != 0) goto end;
     if (rc != 0) { fail("STICK FILES ARE INCOMPLETE"); goto close; }
     for (i = 0; i < f.napps; ++i) picked[i] = 1;
     build_rows();
@@ -1182,21 +716,19 @@ int main(int argc, char **argv)
     if (as < 0) { fail("COULD NOT CONNECT TO THE IDRIVE"); goto close; }
     step("CONNECTING", 60);
     find_knob();
-    if (!ctl) { fail("COULD NOT CONNECT TO THE IDRIVE"); goto close; }
+    if (!knob.ctl) { fail("COULD NOT CONNECT TO THE IDRIVE"); goto close; }
     step("READY", 100);
-    if (take_knob() != 0) { fail("THE IDRIVE IS BUSY, TRY AGAIN"); goto close; }
-    run_menu(disp);
+    if (wait_for_knob() != 0) { fail("THE IDRIVE IS BUSY, TRY AGAIN"); goto close; }
+    run_menu();
 
 close:
-    hide_screen(disp);
+    hide_screen();
     wait_for_let_go();
     give_knob_back();
 end:
     give_knob_back();
-    for (i = 0; i < nl; ++i) gf_layer_detach(layer[i]);
+    detach_screen();
     if (as >= 0) close(as);
-    if (disp) gf_display_detach(disp);
-    if (gfx) gf_dev_detach(gfx);
     LOG("done\n");
     if (lg) fclose(lg);
     return 0;

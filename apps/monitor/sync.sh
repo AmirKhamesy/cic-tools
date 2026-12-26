@@ -12,7 +12,7 @@ SAYS=$R/tmp/cictools-sync.txt
 LOCK=$R/tmp/cictools-sync-lock
 
 say() {
- echo "$*" > "$SAYS.new" && mv -f "$SAYS.new" "$SAYS"
+ echo "$*" > "$SAYS" # /tmp can not rename
 }
 
 finish() {

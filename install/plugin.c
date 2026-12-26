@@ -3,18 +3,12 @@
 #define SCRIPT BASE "/start.sh"
 #define SWITCH BASE "/switch.sh"
 #define OPEN BASE "/open.sh"
-#define READ_ENGINE BASE "/apps/monitor/read.sh"
-/* the reader writes: id, count, + or . for the last one, status, a line for each row, count as the last byte */
-#define VALUES_FILE "/tmp/cictools-monitor.txt"
-#define VALUES_BYTES 1024
-/* we write: id of the reader that may run, count, R while Record log is on, page events */
-#define WANT_FILE "/tmp/cictools-monitor.want"
-#define WANT_BYTES 32
-#define NO_READER '-'
-#define EVENTS_AT 3
-/* the rows on the Monitor page in their order: a letter for each, a is the first of row_names. - fills it up */
-#define CHOICE_FILE BASE "/apps/monitor/rows"
-#define NO_ROW '-'
+/* opens the monitor on the whole screen, or its graphs */
+#define SCREEN BASE "/apps/monitor/screen.sh"
+/* we write which page is in front, M the Monitor page, L its logs or -, then the last page events. The monitor hides without its page */
+#define PAGE_FILE "/tmp/cictools-screen.page"
+#define PAGE_BYTES 32
+#define NO_PAGE '-'
 /* we write the car's date and time for the reader: 2026-12-24 20:15 */
 #define CLOCK_FILE "/tmp/cictools-monitor.clock"
 #define CLOCK_BYTES 16
@@ -33,30 +27,18 @@
 #define VOLUME_OFF BASE "/apps/volume/off"
 #define VOLUME_MODERN BASE "/apps/volume/modern"
 #define TRIES BASE "/state/menu" /* starts left to try the page */
-#define SHELL "/bin/ksh"
-#define NULL_DEVICE "/dev/null"
 #define RAN_MARK "/tmp/cictools-plugin-ran" /* in RAM: create ran this start */
 #define LOAD_MARK "/tmp/cictools-plugin-loaded" /* in RAM: the library was loaded this start */
 #define EXISTS 0
-#define READABLE 4
 #define READ_ONLY 0
-#define READ_WRITE 2
 #define WRITE_NEW 0x301 /* write only, create, truncate */
 #define WRITE_OVER 0x101 /* write only, create */
 #define MARK_MODE 0644
 #define NO_TRIES_LEFT 'x'
 #define BIND_NOW 2
-#define STD_FDS 3
-#define NEW_GROUP 0
-#define SET_GROUP 0x1
-#define SET_SIGMASK 0x2
-#define SET_SIGDEF 0x4
-#define NO_ZOMBIE 0x2000
-#define INHERIT_BYTES 88
 #define APP_BYTES 512 /* more than BMW's PluginApp needs */
 #define TEXT_BYTES 48
 #define CHECK_MS 300
-#define VALUES_QUIET (10 * 1000 / CHECK_MS)
 #define MAX_ROWS 40
 #define MAX_LOGS 30
 #define NAME_BYTES 16
@@ -64,49 +46,28 @@
 #define LIST_QUIET (10 * 1000 / CHECK_MS)
 #define WATCH_MS 1000 /* once the list is there */
 #define COPY_QUIET (90 * 1000 / CHECK_MS)
-#define MAX_READERS 5 /* started again this often while the page is open */
 
 /* the numbers in CicTools.xml */
-enum { TOOLS_PAGE = 10, VOLUME_PAGE = 20, LOOK_PAGE = 30, MONITOR_PAGE = 50, CHOOSE_PAGE = 80, LOGS_PAGE = 250, LOG_PAGE = 260 };
+enum { TOOLS_PAGE = 10, VOLUME_PAGE = 20, LOOK_PAGE = 30, MONITOR_PAGE = 50, LOGS_PAGE = 250, LOG_PAGE = 260 };
 enum { SWITCH_VOLUME = 101, OPEN_MENU = 103, PICK_CLASSIC = 122, PICK_MODERN = 125 };
-enum { PICK_VALUE = 110, SWITCH_LOG = 118, PRESS_COPY = 241, PICK_LOG = 244, PRESS_GRAPHS = 272 };
+enum { PRESS_MONITOR = 118, PRESS_COPY = 241, PICK_LOG = 244, PRESS_GRAPHS = 272 };
 enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, VOLUME_LINK = 114, LOOK_LINK = 115, OPEN_TEXT = 116 };
 enum { CLASSIC_ON = 131, CLASSIC_TEXT = 132, MODERN_ON = 133, MODERN_TEXT = 134 };
-enum { MONITOR_LINK = 135, MONITOR_STATUS = 136, CHOOSE_LINK = 137, LOG_TEXT = 138 };
+enum { MONITOR_LINK = 135, MONITOR_TEXT = 138 };
 enum { CAR_CLOCK = 240, LOGS_LINK = 246, COPY_TEXT = 247, LOGS_LIST = 248, LOG_LIST = 249 };
 enum { STICK_TEXT = 270, GRAPHS_TEXT = 271, COPY_ON = 273, GRAPHS_ON = 274 };
-/* the rows of apps/monitor, in its order */
-enum { BOOST = 141, BOOST_TARGET = 142, ENGINE_SPEED = 143, COOLANT = 144, OIL = 145, OIL_PRESSURE = 146, INTAKE_AIR = 147 };
-enum { CHARGE_AIR = 148, GEARBOX = 149, FUEL_RAIL = 150, AIR_FUEL = 151, TIMING = 152, BATTERY = 153 };
-#define ROWS (BATTERY - BOOST + 1)
-/* one for each row, counting up from here */
-enum { EACH_VISIBLE = 161, EACH_CHOSEN = 181, EACH_CHOOSE = 201, EACH_NAME = 221 };
 #define ON_FOCUS 1
 #define ON_VISIBLE 11
 #define FOCUS_KEY 4 /* where the event says yes or no */
 #define VISIBLE_KEY 23
 
-int access(const char *path, int mode);
-int open(const char *path, int flags, ...);
+#include "../shared/run.h"
 int read(int fd, void *to, unsigned int bytes);
 int write(int fd, const void *from, unsigned int bytes);
 long lseek(int fd, long at, int from);
 int fsync(int fd);
-int close(int fd);
 void *dlopen(const char *path, int mode);
 void *dlsym(void *library, const char *name);
-int spawn(const char *path, int fd_count, const int fd_map[], const void *inherit, char *const argv[], char *const envp[]);
-extern char **environ;
-
-/* the CIC's struct inheritance */
-struct inheritance {
-    unsigned int flags;
-    int pgroup;
-    unsigned int sigmask[2];
-    unsigned int sigdefault[2];
-    unsigned char rest[INHERIT_BYTES - 24];
-};
-
 /* what HmiMain looks up by name */
 struct plugin_info {
     unsigned long unused[3];
@@ -172,20 +133,14 @@ static const struct look {
 };
 #define LOOKS (sizeof looks / sizeof looks[0])
 
-static const char *const row_names[ROWS] = {
-    "Boost", "Boost target", "Engine speed", "Coolant", "Oil temperature", "Oil pressure", "Intake air",
-    "Charge air", "Gearbox", "Fuel rail", "Air fuel ratio", "Ignition timing", "Battery",
-};
-static char choice[ROWS + 1]; /* what is in CHOICE_FILE, the reader gets it too */
-
 static void *page_app;
 static const struct look *look;
 static int started, volume_on;
 
 static struct {
-    int open, checking, quiet, readers, events, recording;
-    char id, count, seen, event[WANT_BYTES - EVENTS_AT - 1], line[ROWS + 1][TEXT_BYTES];
-} monitor;
+    char front, events[PAGE_BYTES - 1];
+    int n, from_tools; /* came from the CIC Tools page, not back from the logs */
+} monitor = { NO_PAGE };
 
 struct rows {
     char text[MAX_ROWS][TEXT_BYTES];
@@ -211,26 +166,6 @@ static void mark(const char *path)
 __attribute__((visibility("hidden"))) void on_load(void)
 {
     mark(LOAD_MARK);
-}
-
-/* shares nothing with HmiMain: own process group, default signals, only /dev/null open */
-static void run_script(char *const argv[])
-{
-    struct inheritance how = { 0 };
-    int fds[STD_FDS];
-    int fd;
-
-    if (access(argv[1], READABLE) != 0)
-        return;
-    fd = open(NULL_DEVICE, READ_WRITE);
-    if (fd < 0)
-        return;
-    fds[0] = fds[1] = fds[2] = fd;
-    how.flags = SET_GROUP | SET_SIGMASK | SET_SIGDEF | NO_ZOMBIE;
-    how.pgroup = NEW_GROUP;
-    how.sigdefault[0] = how.sigdefault[1] = ~0U;
-    spawn(SHELL, STD_FDS, fds, &how, argv, environ);
-    close(fd);
 }
 
 /* uses up a try first, so a page that crashes the iDrive stops coming back */
@@ -374,160 +309,33 @@ static void no_op(void *task)
 {
 }
 
-/* the last page events, apps/monitor logs them */
-static void note_event(char what)
+/* the last events of the page, the monitor logs them */
+static void note_event(char what, char front)
 {
-    if (monitor.events == sizeof monitor.event - 1)
-        monitor.events = 0;
-    monitor.event[monitor.events++] = what;
-    monitor.event[monitor.events] = 0;
-}
+    char page[PAGE_BYTES] = { 0 };
+    int i, fd;
 
-/* the reader stops when its id is gone or the count stands still */
-static void tell_reader(char id)
-{
-    char want[WANT_BYTES] = { 0 };
-    int i;
-    int fd = open(WANT_FILE, WRITE_OVER, MARK_MODE);
-
+    if (monitor.n == sizeof monitor.events - 1)
+        monitor.n = 0;
+    monitor.events[monitor.n++] = what;
+    monitor.events[monitor.n] = 0;
+    page[0] = monitor.front = front;
+    for (i = 0; monitor.events[i]; ++i)
+        page[i + 1] = monitor.events[i];
+    fd = open(PAGE_FILE, WRITE_OVER, MARK_MODE);
     if (fd < 0)
         return;
-    monitor.count = monitor.count >= '0' && monitor.count < '9' ? monitor.count + 1 : '0';
-    want[0] = id;
-    want[1] = monitor.count;
-    want[2] = monitor.recording ? 'R' : '-';
-    for (i = 0; monitor.event[i]; ++i)
-        want[i + EVENTS_AT] = monitor.event[i];
-    write(fd, want, sizeof want);
+    write(fd, page, sizeof page);
     close(fd);
 }
 
-static void start_reader(void)
+static int on_open_monitor(void *app, const void *parcel)
 {
-    static char id[2];
-    static char *argv[] = { "ksh", READ_ENGINE, id, choice, 0 };
+    static char *argv[] = { "ksh", SCREEN, 0 };
 
-    monitor.id = monitor.id >= 'a' && monitor.id < 'z' ? monitor.id + 1 : 'a';
-    id[0] = monitor.id;
-    monitor.quiet = 0;
-    ++monitor.readers;
-    tell_reader(monitor.id);
+    if (parcel) /* its button was pressed, so this page is in front whatever the events said */
+        note_event('O', 'M');
     run_script(argv);
-}
-
-static void show_line(int i, const char *text)
-{
-    if (same_text(monitor.line[i], text))
-        return;
-    copy_text(monitor.line[i], text, TEXT_BYTES);
-    bmw.set_text(page_app, i ? BOOST + i - 1 : MONITOR_STATUS, monitor.line[i]);
-}
-
-static int chosen(void)
-{
-    int i, n = 0;
-
-    for (i = 0; i < ROWS; ++i)
-        n += choice[i] != NO_ROW;
-    return n;
-}
-
-/* where a row is shown, ROWS when it is not */
-static int place_of(int row)
-{
-    int i;
-
-    for (i = 0; i < ROWS && choice[i] != 'a' + row; ++i)
-        ;
-    return i;
-}
-
-/* shows what the reader wrote: 0 nothing new, 1 new, 2 it was the last one. The chosen rows go to the top in their order */
-static int take_values(void)
-{
-    char page[VALUES_BYTES], line[TEXT_BYTES];
-    int i, at = 4, k, got, place;
-    int fd = open(VALUES_FILE, READ_ONLY);
-
-    if (fd < 0)
-        return 0;
-    got = read(fd, page, sizeof page);
-    close(fd);
-    if (got != sizeof page || page[0] != monitor.id || page[1] != page[sizeof page - 1] || page[1] == monitor.seen)
-        return 0;
-    monitor.seen = page[1];
-    for (i = 0; i <= ROWS; ++i) {
-        for (k = 0; at < VALUES_BYTES - 1 && page[at] && page[at] != '\n'; ++at)
-            if (k < TEXT_BYTES - 1)
-                line[k++] = page[at];
-        line[k] = 0;
-        if (page[at] != '\n')
-            break;
-        ++at;
-        place = i ? place_of(i - 1) : -1;
-        if (place < ROWS)
-            show_line(place + 1, line);
-    }
-    return page[2] == '.' ? 2 : 1;
-}
-
-static void check_engine(void *task)
-{
-    int news;
-
-    monitor.checking = 0;
-    if (!monitor.open) {
-        tell_reader(NO_READER);
-        return;
-    }
-    if (!monitor.readers) {
-        start_reader();
-    } else {
-        tell_reader(monitor.id);
-        news = take_values();
-        if (news == 2)
-            return;
-        if (news) {
-            monitor.quiet = 0;
-        } else if (++monitor.quiet > VALUES_QUIET) {
-            if (monitor.readers >= MAX_READERS) {
-                tell_reader(NO_READER);
-                show_line(0, "Stopped. Open this page again");
-                return;
-            }
-            start_reader();
-        }
-    }
-    monitor.checking = 1;
-    bmw.run_later(page_app, task, CHECK_MS);
-}
-
-static void leave_monitor(void)
-{
-    if (monitor.open)
-        tell_reader(NO_READER);
-    monitor.open = 0;
-}
-
-/* one of our own pages came after it, so the log is done too */
-static void end_monitor(void)
-{
-    monitor.recording = 0;
-    leave_monitor();
-}
-
-static void show_log_switch(void)
-{
-    bmw.set_text(page_app, LOG_TEXT, monitor.recording ? "Record log: on" : "Record log: off");
-}
-
-/* the reader writes it, to the hard disk. Off again when the page is left for another one of ours */
-static int on_switch_log(void *app, const void *parcel)
-{
-    monitor.recording = !monitor.recording;
-    show_log_switch();
-    if (monitor.open && monitor.readers)
-        tell_reader(monitor.id);
     return 1;
 }
 
@@ -535,128 +343,25 @@ static void leave_logs(void);
 
 static int on_monitor_page(void *app, const void *parcel)
 {
-    static void *const functions[] = { (void *)no_op, (void *)no_op, (void *)check_engine };
-    static const struct task check = { functions };
-    int i, there, rows = chosen();
-
     leave_logs();
-    note_event('F');
-    if (!monitor.open || !monitor.checking)
-        monitor.readers = 0;
-    there = access(READ_ENGINE, READABLE) == 0;
-    monitor.open = there && rows;
-    copy_text(monitor.line[0], !there ? "Not installed. Pick it in the USB menu" : rows ? "Connecting to the car" : "Nothing chosen", TEXT_BYTES);
-    bmw.set_text(app, CHOOSE_LINK, "Choose values");
+    note_event('F', monitor.front);
+    bmw.set_text(app, MONITOR_TEXT, access(SCREEN, READABLE) == 0 ? "Open monitor" : "Not installed. Pick it in the USB menu");
     bmw.set_text(app, LOGS_LINK, "Logs");
-    show_log_switch();
-    for (i = 0; i < ROWS; ++i)
-        bmw.set_bool(app, EACH_VISIBLE + i, i < rows);
-    for (i = 0; i <= ROWS; ++i)
-        bmw.set_text(app, i ? BOOST + i - 1 : MONITOR_STATUS, monitor.line[i]);
-    if (monitor.open && !monitor.checking) {
-        monitor.checking = 1;
-        bmw.run_later(app, &check, CHECK_MS);
-    }
     return 1;
 }
 
-/* the same event with its details, right after on_monitor_page. key is where the yes or no is */
+/* the same event with its details, right after on_monitor_page, also when the page is left. key is where the yes or no is */
 static int on_monitor_detail(void *key, const void *map)
 {
     const unsigned int *k = key;
     struct cell **value = bmw.cell_at((void *)map, k);
-    int yes;
+    int yes = !*value || (*value)->yes;
 
-    if (!*value) {
-        note_event('?');
-        return 1;
+    note_event(!*value ? '?' : *k == VISIBLE_KEY ? yes ? 'V' : 'v' : yes ? 'Y' : 'n', yes ? 'M' : NO_PAGE);
+    if (yes && monitor.from_tools) {
+        monitor.from_tools = 0;
+        on_open_monitor(page_app, 0);
     }
-    yes = (*value)->yes;
-    note_event(*k == VISIBLE_KEY ? yes ? 'V' : 'v' : yes ? 'Y' : 'n');
-    if (*k == VISIBLE_KEY && !yes)
-        leave_monitor();
-    else if (*k == VISIBLE_KEY && !monitor.open)
-        on_monitor_page(page_app, 0); /* something covered it */
-    else if (*k == FOCUS_KEY && !yes)
-        leave_monitor();
-    return 1;
-}
-
-/* only boost until the owner chooses. A letter that makes no sense is left out */
-static void load_choice(void)
-{
-    char saved[ROWS];
-    int i, n = 0, got = 0;
-    int fd = open(CHOICE_FILE, READ_ONLY);
-
-    if (fd >= 0) {
-        got = read(fd, saved, ROWS);
-        close(fd);
-    }
-    for (i = 0; i < ROWS; ++i)
-        choice[i] = NO_ROW;
-    for (i = 0; i < got; ++i)
-        if (saved[i] >= 'a' && saved[i] < 'a' + ROWS && place_of(saved[i] - 'a') == ROWS)
-            choice[n++] = saved[i];
-    if (!n && (got < 1 || saved[0] != NO_ROW))
-        choice[0] = 'a';
-}
-
-/* a chosen row has its place in front of its name */
-static void show_choice(void)
-{
-    char text[TEXT_BYTES];
-    int i, at, place;
-
-    for (i = 0; i < ROWS; ++i) {
-        at = 0;
-        place = place_of(i) + 1;
-        if (place <= ROWS) {
-            if (place > 9)
-                text[at++] = '1';
-            text[at++] = '0' + place % 10;
-            text[at++] = '.';
-            text[at++] = ' ';
-        }
-        copy_text(text + at, row_names[i], sizeof text - at);
-        bmw.set_text(page_app, EACH_NAME + i, text);
-        bmw.set_bool(page_app, EACH_CHOSEN + i, place <= ROWS);
-    }
-}
-
-static int on_choose_page(void *app, const void *parcel)
-{
-    end_monitor();
-    show_choice();
-    return 1;
-}
-
-/* a new row goes to the end, taking one away moves the later ones up */
-static int on_choose(void *picked, const void *parcel)
-{
-    int row = (const char *const *)picked - row_names;
-    int i = place_of(row), fd;
-
-    if (i == ROWS) {
-        choice[chosen()] = 'a' + row;
-    } else {
-        for (; i < ROWS - 1; ++i)
-            choice[i] = choice[i + 1];
-        choice[ROWS - 1] = NO_ROW;
-    }
-    show_choice();
-    for (i = 1; i <= ROWS; ++i)
-        monitor.line[i][0] = 0; /* the rows move */
-    fd = open(CHOICE_FILE, WRITE_NEW, MARK_MODE);
-    if (fd >= 0) {
-        write(fd, choice, ROWS);
-        close(fd);
-    }
-    return 1;
-}
-
-static int on_pick_nothing(void *app, const void *parcel)
-{
     return 1;
 }
 
@@ -732,7 +437,7 @@ static void show_copy(void)
     int n = logs.to_copy, at = 5; /* after "Copy " */
 
     bmw.set_bool(page_app, COPY_ON, logs.copying || n > 0);
-    bmw.set_bool(page_app, GRAPHS_ON, n >= 0);
+    bmw.set_bool(page_app, GRAPHS_ON, logs.name[0][0]);
     if (logs.copying || logs.told)
         return;
     if (n > 0) {
@@ -805,7 +510,7 @@ static void check_logs(void *task)
         logs.listing = 0;
         if (!logs.list.count) {
             logs.name[0][0] = 0;
-            add_row(&logs.list, "No logs yet. Turn on Record log");
+            add_row(&logs.list, "No logs yet. Press Record in the monitor");
         }
         show_rows(LOGS_LIST, &logs.list);
     }
@@ -874,13 +579,13 @@ static void list_logs(void)
 static void leave_logs(void)
 {
     if (logs.watching)
-        tell_lister(NO_READER);
+        tell_lister(NO_PAGE);
     logs.watching = logs.listing = 0;
 }
 
 static int on_logs_page(void *app, const void *parcel)
 {
-    end_monitor();
+    monitor.from_tools = 0;
     bmw.set_text(app, GRAPHS_TEXT, "Open graphs");
     if (!logs.copying) {
         logs.to_copy = -1; /* until the list is there */
@@ -894,24 +599,23 @@ static int on_logs_page(void *app, const void *parcel)
 /* the same event with its details, right after on_logs_page, also when the page is left */
 static int on_logs_detail(void *key, const void *map)
 {
-    struct cell **yes = bmw.cell_at((void *)map, key);
+    struct cell **value = bmw.cell_at((void *)map, key);
+    int yes = !*value || (*value)->yes;
 
-    if (*yes && !(*yes)->yes)
+    note_event(yes ? 'L' : 'l', yes ? 'L' : NO_PAGE);
+    if (!yes)
         leave_logs();
     else if (!logs.watching)
         list_logs();
     return 1;
 }
 
-/* the stick's menu draws them, this page only has lists */
 static int on_open_graphs(void *app, const void *parcel)
 {
-    static char *argv[] = { "ksh", OPEN, "logs", 0 };
-    int there = stick_there(app);
+    static char *argv[] = { "ksh", SCREEN, "graphs", 0 };
 
-    bmw.set_text(app, GRAPHS_TEXT, there ? "Open graphs" : logs.copying ? "Open graphs: wait for the copy" : "Open graphs: plug in the USB stick");
-    if (there)
-        run_script(argv);
+    note_event('G', 'L');
+    run_script(argv);
     return 1;
 }
 
@@ -1003,7 +707,6 @@ static int on_page(void *app, const void *parcel)
 {
     static int clock_on;
 
-    end_monitor();
     leave_logs();
     if (!clock_on) { /* BMW's own plugin asks for it once its page is up too */
         clock_on = 1;
@@ -1016,6 +719,16 @@ static int on_page(void *app, const void *parcel)
     show_look();
     stick_there(app);
     show_version(app);
+    return 1;
+}
+
+/* the same event of the CIC Tools page with its details, also when the page is left */
+static int on_tools_detail(void *key, const void *map)
+{
+    struct cell **value = bmw.cell_at((void *)map, key);
+
+    if (!*value || (*value)->yes)
+        monitor.from_tools = 1;
     return 1;
 }
 
@@ -1060,7 +773,7 @@ static void add_page_handlers(void *app)
         handler *call;
     } pages[] = {
         { TOOLS_PAGE, on_page }, { VOLUME_PAGE, on_page }, { LOOK_PAGE, on_page },
-        { MONITOR_PAGE, on_monitor_page }, { CHOOSE_PAGE, on_choose_page }, { LOGS_PAGE, on_logs_page }, { LOG_PAGE, on_log_page },
+        { MONITOR_PAGE, on_monitor_page }, { LOGS_PAGE, on_logs_page }, { LOG_PAGE, on_log_page },
     };
     static unsigned int focus_key = FOCUS_KEY, visible_key = VISIBLE_KEY;
     struct delegate to = { app };
@@ -1072,6 +785,8 @@ static void add_page_handlers(void *app)
     }
     /* after the ones above, HmiMain calls them in this order */
     to.object = &focus_key;
+    to.call = on_tools_detail;
+    bmw.on_event_map(app, TOOLS_PAGE, ON_FOCUS, &to);
     to.call = on_monitor_detail;
     bmw.on_event_map(app, MONITOR_PAGE, ON_FOCUS, &to);
     to.call = on_logs_detail;
@@ -1087,7 +802,7 @@ static void add_press_handlers(void *app)
         unsigned int action;
         handler *call;
     } presses[] = {
-        { SWITCH_VOLUME, on_switch_volume }, { OPEN_MENU, on_open_menu }, { PICK_VALUE, on_pick_nothing }, { SWITCH_LOG, on_switch_log },
+        { SWITCH_VOLUME, on_switch_volume }, { OPEN_MENU, on_open_menu }, { PRESS_MONITOR, on_open_monitor },
         { PRESS_COPY, on_copy_logs }, { PRESS_GRAPHS, on_open_graphs }, { PICK_LOG, on_pick_log },
     };
     struct delegate to = { app };
@@ -1101,11 +816,6 @@ static void add_press_handlers(void *app)
     for (i = 0; i < LOOKS; ++i) {
         to.object = (void *)&looks[i];
         bmw.on_action(app, looks[i].action, &to);
-    }
-    to.call = on_choose;
-    for (i = 0; i < ROWS; ++i) {
-        to.object = (void *)&row_names[i];
-        bmw.on_action(app, EACH_CHOOSE + i, &to);
     }
 }
 
@@ -1123,7 +833,6 @@ static void *make_page(void *dispatcher, const char *name, const void *dependenc
     /* read once, switch.sh saves a change too late for the next page */
     volume_on = access(VOLUME_OFF, EXISTS) != 0;
     look = &looks[access(VOLUME_MODERN, EXISTS) == 0];
-    load_choice();
     page_app = clock.object = app;
     add_page_handlers(app);
     add_press_handlers(app);

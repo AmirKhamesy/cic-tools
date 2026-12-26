@@ -31,9 +31,7 @@
 #define MARK_FD 8
 #define TRIES_FD 9
 #define VERSION_FD 10
-#define VALUES_FD 12
-#define WANT_FD 13
-#define CHOICE_FD 14
+#define PAGE_FD 12
 #define CLOCK_FD 15
 #define LOGS_FD 16
 #define COPY_FD 17
@@ -47,9 +45,8 @@ static int synced, sync_works = 1, volume_off, open_files, apps_made, destroyed;
 static int stick_in, modern_there, shown, on[300], first_new_after_sync;
 static char text[300][48], app_name[32];
 static struct delegate focus[300], press[300], focus_detail[300], visible_detail[300], data[300];
-static char values[VALUES_BYTES], want[WANT_BYTES];
-static char saved[ROWS + 1];
-static int no_detail, reader_there = 1;
+static char page[PAGE_BYTES];
+static int no_detail, screen_there = 1;
 static char watch_id, clock_text[20], logs_text[6000], copy_text_now[60], sum_text[2000], sum_path[200], list[300][MAX_ROWS][48];
 static int list_rows[300], wants[300], clocks, stick_asked, picked;
 static struct { int good, day, month, year, hour, minute; } car = { 1, 24, 12, 2026, 20, 5 };
@@ -67,14 +64,12 @@ int m_access(const char *path, int mode)
     if (!strcmp(path, VOLUME_OFF)) return volume_off ? 0 : -1;
     if (!strcmp(path, STICK_MENU)) { stick_asked++; return stick_in ? 0 : -1; }
     if (!strcmp(path, VOLUME_MODERN)) return modern_there ? 0 : -1;
-    return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH) || !strcmp(path, OPEN) || !strcmp(path, LIST_LOGS) || !strcmp(path, COPY_LOGS) || (reader_there && !strcmp(path, READ_ENGINE))) && mode == READABLE ? 0 : -1;
+    return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH) || !strcmp(path, OPEN) || !strcmp(path, LIST_LOGS) || !strcmp(path, COPY_LOGS) || (screen_there && !strcmp(path, SCREEN))) && mode == READABLE ? 0 : -1;
 }
 int m_read(int fd, void *to, unsigned int n)
 {
     if (fd == TRIES_FD) { *(char *)to = tries; return 1; }
     if (fd == VERSION_FD && n >= 6) { memcpy(to, "0.4.0\n", 6); return 6; }
-    if (fd == CHOICE_FD) { memcpy(to, saved, strlen(saved)); return strlen(saved); }
-    if (fd == VALUES_FD) { memcpy(to, values, n); return n; }
     if (fd == LOGS_FD || fd == COPY_FD || fd == SUM_FD) {
         const char *t = fd == LOGS_FD ? logs_text : fd == COPY_FD ? copy_text_now : sum_text;
         if (strlen(t) < n) n = strlen(t);
@@ -83,7 +78,7 @@ int m_read(int fd, void *to, unsigned int n)
     }
     return -1;
 }
-int m_write(int fd, const void *from, unsigned int n) { if (fd == TRIES_FD && n == 1) tries = *(const char *)from; if (fd == WANT_FD) memcpy(want, from, n); if (fd == WATCH_FD) watch_id = *(const char *)from; if (fd == CHOICE_FD) memcpy(saved, from, n); if (fd == CLOCK_FD) { memcpy(clock_text, from, n); clocks++; } return n; }
+int m_write(int fd, const void *from, unsigned int n) { if (fd == TRIES_FD && n == 1) tries = *(const char *)from; if (fd == PAGE_FD) memcpy(page, from, n); if (fd == WATCH_FD) watch_id = *(const char *)from; if (fd == CLOCK_FD) { memcpy(clock_text, from, n); clocks++; } return n; }
 long m_lseek(int fd, long at, int from) { return at; }
 int m_fsync(int fd) { synced = 1; return sync_works ? 0 : -1; }
 void *m_dlopen(const char *path, int mode) { return path ? 0 : &fake_env; }
@@ -124,15 +119,14 @@ static void f_later(void *app, const struct task *t, unsigned int ms) { task = t
 static void wait_once(void) { const struct task *t = task; task = 0; later--; ((void (*)(const void *))t->functions[2])(t); }
 static void go(struct delegate to) { to.call(to.object, 0); }
 static void go_detail(struct delegate to, int yes) { detail_cell.yes = yes; to.call(to.object, &detail); }
-static void open_monitor(void) { go(focus[MONITOR_PAGE]); go_detail(focus_detail[MONITOR_PAGE], 1); go_detail(visible_detail[MONITOR_PAGE], 1); }
-static void reader_writes(char id, char count, char state, const char *first)
+static void open_tools(void) { go(focus[TOOLS_PAGE]); go_detail(focus_detail[TOOLS_PAGE], 1); }
+/* the events as they came on the bench */
+static void open_monitor(void)
 {
-    int i, n;
-    memset(values, 0, sizeof values);
-    n = snprintf(values, sizeof values, "%c%c%c\n%s\n", id, count, state, first);
-    for (i = 1; i <= ROWS; i++) n += snprintf(values + n, sizeof values - n, "Row %d: %c\n", i, count);
-    values[VALUES_BYTES - 1] = count;
+    go_detail(visible_detail[MONITOR_PAGE], 1);
+    go(focus[MONITOR_PAGE]); go(focus[MONITOR_PAGE]); go_detail(focus_detail[MONITOR_PAGE], 1);
 }
+static void leave_monitor(void) { go(focus[MONITOR_PAGE]); go_detail(focus_detail[MONITOR_PAGE], 0); }
 static void f_list(void *app, unsigned int m, const void *table)
 {
     void *const *map = *(void *const *const *)table;
@@ -194,9 +188,7 @@ int m_open(const char *path, int flags, ...)
         marked++;
         return MARK_FD;
     }
-    if (!strcmp(path, VALUES_FILE) && flags == READ_ONLY) { if (!values[0]) return -1; open_files++; return VALUES_FD; }
-    if (!strcmp(path, WANT_FILE) && flags == WRITE_OVER) { open_files++; return WANT_FD; }
-    if (!strcmp(path, CHOICE_FILE) && (flags == WRITE_NEW || (flags == READ_ONLY && saved[0]))) { open_files++; return CHOICE_FD; }
+    if (!strcmp(path, PAGE_FILE) && flags == WRITE_OVER) { open_files++; return PAGE_FD; }
     if (!strcmp(path, CLOCK_FILE) && flags == WRITE_OVER) { open_files++; return CLOCK_FD; }
     if (!strcmp(path, LOGS_FILE) || !strcmp(path, COPY_FILE)) {
         char *t = !strcmp(path, LOGS_FILE) ? logs_text : copy_text_now;
@@ -213,7 +205,7 @@ int m_open(const char *path, int flags, ...)
 int m_close(int fd)
 {
     if (fd == MARK_FD) mark_closed++;
-    else if (fd == TRIES_FD || fd == VERSION_FD || fd == VALUES_FD || fd == WANT_FD || fd == CHOICE_FD || (fd >= CLOCK_FD && fd <= WATCH_FD)) open_files--;
+    else if (fd == TRIES_FD || fd == VERSION_FD || fd == PAGE_FD || (fd >= CLOCK_FD && fd <= WATCH_FD)) open_files--;
     else closed = fd;
     return 0;
 }
@@ -320,141 +312,46 @@ int main(int argc, char **argv)
     } else if (!strcmp(c, "monitor")) {
         int i;
         tries = '3';
-        strcpy(saved, "abcdefghijklm");
         pluginAppInfo.create(0, "CicTools", 0, 0);
-        go(focus[TOOLS_PAGE]);
-        check(!strcmp(text[MONITOR_LINK], "Monitor") && !want[0], "the first page leads to the monitor");
-        open_monitor();
-        check(later == 1 && task_ms == CHECK_MS && spawns == 1 && !strcmp(text[MONITOR_STATUS], "Connecting to the car"), "opening the page connects by itself");
-        wait_once();
-        check(spawns == 2 && !strcmp(spawn_argv[1], READ_ENGINE) && !strcmp(spawn_argv[2], "a") && !strcmp(spawn_argv[3], "abcdefghijklm") && !spawn_argv[4], "starts one reader for every row");
-        check(want[0] == 'a' && !strcmp(want + 2, "-FYV"), "and lets it run");
-        check(!strcmp(text[LOG_TEXT], "Record log: off"), "records nothing by itself");
-        go(press[SWITCH_LOG]);
-        check(want[0] == 'a' && want[2] == 'R' && !strcmp(text[LOG_TEXT], "Record log: on"), "a press records");
-        go(press[SWITCH_LOG]);
-        check(want[2] == '-' && !strcmp(text[LOG_TEXT], "Record log: off"), "another press stops it");
-        i = want[1];
-        reader_writes('a', '1', '+', "Live");
-        wait_once();
-        check(want[1] != i && spawns == 2 && later == 1, "keeps it running");
-        check(!strcmp(text[MONITOR_STATUS], "Live") && !strcmp(text[BOOST], "Row 1: 1") && !strcmp(text[BATTERY], "Row 13: 1"), "shows every row");
-        i = shown;
-        reader_writes('a', '2', '+', "Live");
-        values[VALUES_BYTES - 1] = '1';
-        wait_once();
-        reader_writes('z', '2', '+', "Live");
-        wait_once();
-        check(shown == i, "ignores half a page and another reader");
-        reader_writes('a', '2', '+', "Live");
-        wait_once();
-        check(shown == i + ROWS && !strcmp(text[BOOST], "Row 1: 2"), "only changed rows are sent to the iDrive");
-        go(press[PICK_VALUE]);
-        go(press[SWITCH_LOG]);
-        go(focus[TOOLS_PAGE]);
-        check(want[0] == NO_READER && !monitor.recording, "going back stops it and the recording");
-        go(focus[MONITOR_PAGE]);
-        go_detail(focus_detail[MONITOR_PAGE], 0);
-        go_detail(visible_detail[MONITOR_PAGE], 0);
-        wait_once();
-        check(!later && want[0] == NO_READER && spawns == 2, "the event that it lost the focus does not start it again");
-        open_monitor();
-        check(!strcmp(text[BOOST], "Row 1: 2"), "opening it again");
-        wait_once();
-        check(spawns == 3 && want[0] == 'b' && !strcmp(spawn_argv[2], "b"), "  starts a new reader");
-        go_detail(visible_detail[MONITOR_PAGE], 0);
-        check(want[0] == NO_READER, "leaving with the menu key stops it");
-        wait_once();
-        check(!later, "  and the checks");
+        open_tools();
+        check(!strcmp(text[MONITOR_LINK], "Monitor") && !page[0] && spawns == 1, "the first page leads to the monitor");
         go_detail(visible_detail[MONITOR_PAGE], 1);
-        check(later == 1, "it comes back when a popup goes away");
-        go_detail(visible_detail[MONITOR_PAGE], 0);
-        wait_once();
+        check(spawns == 2 && !strcmp(spawn_argv[1], SCREEN) && !spawn_argv[2] && page[0] == 'M', "opening its page from there opens the monitor, the page is known first");
+        go(focus[MONITOR_PAGE]); go_detail(focus_detail[MONITOR_PAGE], 1);
+        go(focus[TOOLS_PAGE]); go_detail(focus_detail[TOOLS_PAGE], 0);
+        check(spawns == 2 && !strcmp(page, "MVFY"), "  only once, the other page closing after it changes nothing");
+        check(!strcmp(text[MONITOR_TEXT], "Open monitor") && !strcmp(text[LOGS_LINK], "Logs"), "  the page is short");
+        go(press[PRESS_MONITOR]);
+        check(spawns == 3 && !strcmp(spawn_argv[1], SCREEN), "a press opens it again");
+        leave_monitor();
+        check(page[0] == NO_PAGE, "the monitor hears that its page is gone");
+        press[PRESS_MONITOR].call(press[PRESS_MONITOR].object, "");
+        check(page[0] == 'M' && spawns == 4, "a press of its button proves that the page is in front");
+        leave_monitor();
+        go_detail(focus_detail[MONITOR_PAGE], 1);
+        check(page[0] == 'M' && spawns == 4, "  and that it is back, without a second start");
+        leave_monitor();
+        go(focus[LOGS_PAGE]); go_detail(focus_detail[LOGS_PAGE], 1);
+        check(page[0] == 'L', "the page with the logs is known too");
+        go(focus[LOGS_PAGE]); go_detail(focus_detail[LOGS_PAGE], 0);
+        i = spawns;
+        open_monitor();
+        check(spawns == i && page[0] == 'M', "back from the logs opens nothing by itself");
+        leave_monitor();
+        open_tools();
         no_detail = 1;
         open_monitor();
-        wait_once();
-        check(spawns == 4 && want[0] == 'c' && strchr(want + EVENTS_AT, '?'), "works without the details too");
-        for (i = 0; i < VALUES_QUIET; i++) wait_once();
-        check(spawns == 4, "waits for a slow reader");
-        wait_once();
-        check(spawns == 5 && want[0] == 'd', "starts another when it is gone");
-        for (i = 0; later && i < 1000; i++) wait_once();
-        check(!later && spawns == 3 + MAX_READERS && !strcmp(text[MONITOR_STATUS], "Stopped. Open this page again"), "but not forever");
-        open_monitor();
-        wait_once();
-        check(spawns == 4 + MAX_READERS, "opening the page again tries again");
-        reader_writes(want[0], '3', '.', "Paused, the engine is off. Open again");
-        wait_once();
-        check(!later && !strncmp(text[MONITOR_STATUS], "Paused", 6), "a parked car ends it");
+        check(spawns == i + 1 && strchr(page, '?'), "works without the details too");
         no_detail = 0;
-        reader_there = 0;
+        for (i = 0; i < 200; i++) note_event('V', 'M');
+        check(page[0] == 'M' && !page[PAGE_BYTES - 1], "a long list of events fits");
+        screen_there = 0;
         i = spawns;
+        open_tools();
         open_monitor();
-        check(!later && spawns == i && !strncmp(text[MONITOR_STATUS], "Not installed", 13), "says so when it was not picked in the USB menu");
-        for (i = 0; i < 200; i++) { note_event('V'); tell_reader('q'); }
-        check(want[0] == 'q' && !want[WANT_BYTES - 1], "a long list of events fits");
-        reader_there = 1;
-        for (i = 0; later && i < 9; i++) wait_once();
-        open_monitor();
-        go(press[SWITCH_LOG]);
+        check(spawns == i && !strncmp(text[MONITOR_TEXT], "Not installed", 13), "says so when it was not picked in the USB menu");
         wait_once();
-        go_detail(focus_detail[MONITOR_PAGE], 0);
-        check(want[0] == NO_READER, "a popup or the menu key stops it at once");
-        open_monitor();
-        wait_once();
-        check(want[0] != NO_READER && want[2] == 'R', "  and it goes on recording after a popup");
-        check(!open_files, "no file left open");
-    } else if (!strcmp(c, "choose")) {
-        int i, up;
-        tries = '3';
-        pluginAppInfo.create(0, "CicTools", 0, 0);
-        open_monitor();
-        for (up = i = 0; i < ROWS; i++) up += on[EACH_VISIBLE + i];
-        check(up == 1 && on[EACH_VISIBLE] && !strcmp(text[CHOOSE_LINK], "Choose values"), "only one row until more are chosen");
-        wait_once();
-        check(!strcmp(spawn_argv[3], "a------------"), "  and only boost is read");
-        reader_writes('a', '1', '+', "Live");
-        wait_once();
-        check(!strcmp(text[BOOST], "Row 1: 1") && !text[BOOST + 1][0], "  and shown");
-        go(focus[CHOOSE_PAGE]);
-        check(want[0] == NO_READER, "choosing stops the reader");
-        check(on[EACH_CHOSEN] && !on[EACH_CHOSEN + 1] && !strcmp(text[EACH_NAME], "1. Boost") && !strcmp(text[EACH_NAME + 12], "Battery"), "lists every value, the chosen one with its place");
-        go(press[EACH_CHOOSE + 12]);
-        go(press[EACH_CHOOSE + 2]);
-        check(!strcmp(saved, "amc----------") && !strcmp(text[EACH_NAME + 12], "2. Battery") && !strcmp(text[EACH_NAME + 2], "3. Engine speed"), "a press puts a value at the end and saves");
-        wait_once();
-        open_monitor();
-        wait_once();
-        check(!strcmp(spawn_argv[3], "amc----------"), "the reader gets the order");
-        reader_writes(want[0], '2', '+', "Live");
-        wait_once();
-        check(!strcmp(text[BOOST], "Row 1: 2") && !strcmp(text[BOOST + 1], "Row 13: 2") && !strcmp(text[BOOST + 2], "Row 3: 2") && !text[BOOST + 3][0], "the page has that order");
-        go(focus[CHOOSE_PAGE]);
-        go(press[EACH_CHOOSE]);
-        check(!strcmp(saved, "mc-----------") && !on[EACH_CHOSEN] && !strcmp(text[EACH_NAME], "Boost") && !strcmp(text[EACH_NAME + 12], "1. Battery"), "another press takes it away, the others move up");
-        go(press[EACH_CHOOSE]);
-        check(!strcmp(saved, "mca----------") && !strcmp(text[EACH_NAME], "3. Boost"), "off and on again moves it to the end");
-        wait_once();
-        open_monitor();
-        check(on[EACH_VISIBLE + 2] && !on[EACH_VISIBLE + 3] && !text[BOOST][0] && !text[BOOST + 2][0], "no old values in the new order");
-        go(focus[CHOOSE_PAGE]);
-        for (i = 0; i < ROWS; i++) if (place_of(i) == ROWS) go(press[EACH_CHOOSE + i]);
-        check(chosen() == ROWS && !strcmp(saved, "mcabdefghijkl") && !strcmp(text[EACH_NAME + 11], "13. Ignition timing") && !strcmp(text[EACH_NAME + 8], "10. Gearbox"), "all of them fit");
-        for (i = 0; i < ROWS; i++) go(press[EACH_CHOOSE + i]);
-        check(!strcmp(saved, "-------------"), "all of them can go");
-        wait_once();
-        i = spawns;
-        open_monitor();
-        check(!later && spawns == i && !on[EACH_VISIBLE] && !strcmp(text[MONITOR_STATUS], "Nothing chosen"), "nothing chosen, nothing read");
-        load_choice();
-        check(!chosen(), "  also after a restart");
-        strcpy(saved, "cca!z\n");
-        load_choice();
-        check(!strcmp(choice, "ca-----------"), "a damaged choice is cleaned up");
-        strcpy(saved, "1011111111111");
-        load_choice();
-        check(!strcmp(choice, "a------------"), "the choice of an older version starts with boost");
-        check(!open_files, "no file left open");
+        check(!later && !open_files, "only the list of logs had something to wait for, no file left open");
     } else if (!strcmp(c, "logs")) {
         int i, asked_before;
         tries = '3';
@@ -478,24 +375,21 @@ int main(int argc, char **argv)
         strcpy(logs_text, "- No USB stick plugged in\nlog-0012 24 Dec 20:15, 3 min, 15.0 psi\n.\n");
         wait_once();
         check(list_rows[LOGS_LIST] == 1 && !strcmp(text[STICK_TEXT], "No USB stick plugged in"), "a stick that is pulled out goes from the page");
-        check(!on[COPY_ON] && !on[GRAPHS_ON] && !strcmp(text[COPY_TEXT], "Copy logs to USB"), "  the copy button is grey without a stick");
+        check(!on[COPY_ON] && on[GRAPHS_ON] && !strcmp(text[COPY_TEXT], "Copy logs to USB"), "  the copy button is grey without a stick, the graphs are not");
         go(press[PRESS_COPY]);
         check(!logs.copying && spawns == 2, "  and does nothing");
         strcpy(logs_text, "2 USB stick plugged in, 1 log on it\nlog-0012 24 Dec 20:15, 3 min, 15.0 psi\nlog-0011 Log 11: 48 s\nusb-3 USB: 25 Dec 03:33, 7 min\n.\n");
         wait_once();
         check(list_rows[LOGS_LIST] == 3 && spawns == 2, "  and one that is plugged in comes back, without another script");
         go(press[PRESS_GRAPHS]);
-        check(spawns == 3 && !strcmp(spawn_argv[1], OPEN) && !strcmp(spawn_argv[2], "logs"), "open graphs opens the stick's menu at the logs");
-        stick_in = 0; go(press[PRESS_GRAPHS]);
-        check(spawns == 3 && !strcmp(text[GRAPHS_TEXT], "Open graphs: plug in the USB stick"), "  and asks for a stick");
-        stick_in = 1;
+        check(spawns == 3 && !strcmp(spawn_argv[1], SCREEN) && !strcmp(spawn_argv[2], "graphs") && page[0] == 'L', "open graphs opens the monitor's graphs");
         strcpy(sum_text, "2026-12-24_2015\n24 Dec 20:15, 3 min, 15.0 psi\nHighest boost: 15.0 psi at 6500 rpm\nHighest coolant: 104 C\nBoost around the highest, every half second:\n|||||  3.1 psi, 2900 rpm\n");
         pick(press[PICK_LOG], 2);
         check(!strcmp(sum_path, "/tmp/cictools-usb-3.sum") && !strcmp(list[LOG_LIST][0], "USB: 25 Dec 03:33, 7 min") && list_rows[LOG_LIST] == 3, "a log on the stick opens from its copy in memory");
         pick(press[PICK_LOG], 0);
         go(focus[LOGS_PAGE]); go_detail(focus_detail[LOGS_PAGE], 0);
         go(focus[LOG_PAGE]);
-        check(watch_id == NO_READER && !logs.watching, "leaving the logs page ends the watch");
+        check(watch_id == NO_PAGE && !logs.watching, "leaving the logs page ends the watch");
         wait_once();
         check(!later && spawns == 3, "  and nothing runs any more");
         check(!strcmp(sum_path, LOG_FOLDER "log-0012.sum") && list_rows[LOG_LIST] == 3 && !strcmp(list[LOG_LIST][0], "24 Dec 20:15, 3 min, 15.0 psi") && !strcmp(list[LOG_LIST][2], "Highest coolant: 104 C"), "a press opens the log, without the bars of an older one");
@@ -529,7 +423,7 @@ int main(int argc, char **argv)
         check(!later && i < 400 && !strcmp(text[COPY_TEXT], "The stick does not answer"), "gives up on a dead stick");
         i = spawns;
         go(focus[LOGS_PAGE]); go_detail(focus_detail[LOGS_PAGE], 1);
-        check(!on[COPY_ON], "the copy button waits for the list");
+        check(!on[COPY_ON] && !on[GRAPHS_ON], "the buttons wait for the list");
         strcpy(logs_text, "1 USB stick plugged in, 3 logs on it\nlog-0012 24 Dec 20:15, 3 min\n.\n");
         wait_once();
         check(on[COPY_ON] && !strcmp(text[COPY_TEXT], "Copy 1 log to USB"), "  one log");
@@ -550,7 +444,7 @@ int main(int argc, char **argv)
         check(!on[COPY_ON] && !strcmp(text[COPY_TEXT], "No logs to copy"), "  nothing recorded on this CIC");
         strcpy(logs_text, "- No USB stick plugged in\n.\n");
         wait_once();
-        check(list_rows[LOGS_LIST] == 1 && !strncmp(list[LOGS_LIST][0], "No logs yet", 11), "says so without logs");
+        check(list_rows[LOGS_LIST] == 1 && !strncmp(list[LOGS_LIST][0], "No logs yet", 11) && !on[GRAPHS_ON], "says so without logs");
         pick(press[PICK_LOG], 0);
         check(list_rows[LOG_LIST] == 0, "  and picking that row opens nothing");
         logs_text[0] = 0;
@@ -562,7 +456,7 @@ int main(int argc, char **argv)
         check(!logs.listing && list_rows[LOGS_LIST] <= MAX_LOGS, "more than fit do no harm");
         go(focus[TOOLS_PAGE]);
         wait_once();
-        check(!later && watch_id == NO_READER, "the first page ends the watch too");
+        check(!later && watch_id == NO_PAGE, "the first page ends the watch too");
         check(!open_files, "no file left open");
     } else if (!strcmp(c, "clock")) {
         tries = '3';

@@ -25,6 +25,7 @@ save_logs() {
  done
  for f in "$BASE"/apps/*/*.txt; do
   [ -f "$f" ] || continue
+  [ "${f##*/}" = OFL.txt ] && continue
   a=${f%/*}
   cp "$f" "$SAVED/${a##*/}-${f##*/}"
  done
@@ -79,6 +80,7 @@ remove_base() {
 }
 
 log "== uninstall"
+stop_monitor
 save_logs
 remove_plugin
 remove_base

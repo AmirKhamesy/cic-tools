@@ -21,10 +21,10 @@ give_up() {
  exit 1
 }
 
-# sets FILES to an app's program files on the stick: its scripts and its binary
+# sets FILES to an app's program files on the stick: its scripts, its binaries and the license of its letters
 app_files() {
  FILES=
- for f in "$USB/APPS/$1"/*.sh "$USB/APPS/$1/$1"; do
+ for f in "$USB/APPS/$1"/*.sh "$USB/APPS/$1/$1" "$USB/APPS/$1/screen" "$USB/APPS/$1/OFL.txt"; do
   [ -f "$f" ] && FILES="$FILES $f"
  done
 }
@@ -174,6 +174,7 @@ copy_files() {
    put "$f" "$BASE/apps/$n/${f##*/}" 755
   done
  done
+ rm -f "$BASE/apps/monitor/rows" # what older versions showed
 }
 
 # the library first and the manifest last, HmiMain only looks at folders with a manifest
@@ -205,6 +206,7 @@ check_cic
 check_remote_hmi
 check_plugin
 check_space
+stop_monitor
 copy_files
 install_plugin
 reset_guard

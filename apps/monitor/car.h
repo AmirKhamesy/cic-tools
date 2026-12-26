@@ -34,8 +34,9 @@ extern int recv(int, void *, unsigned, int);
 #define GATEWAY 0x10
 #define BODY 0x40
 
-struct question { byte bytes[3]; int answer_starts; };
-static const struct question who = { { 0x22, 0xF1, 0x50 }, 3 };
+#define MOST 8 /* values in one question */
+struct thing { unsigned short id; byte bytes; }; /* a value to ask for. 0 bytes: any number of them is fine */
+static const struct thing who = { 0xF150, 0 };
 
 static int line = -1; /* the connection */
 static byte in[16384]; /* the last message */
@@ -148,40 +149,58 @@ static int sign_on(byte tester)
     return network_on;
 }
 
-static const byte *answer;
+enum { LOST = -1, SILENCE, ANSWER, REFUSAL, ODD }; /* odd: not everything that was asked for, or something else */
+static const byte *part[MOST]; /* where the bytes of each value are in the answer */
+static int why; /* the reason for a refusal */
 
-/* size of the answer, 0 when none came, -1 connection lost */
-static int ask(byte tester, byte module, const struct question *q, int ms)
+/* the answer has every value in its place, with nothing before, between or after them */
+static int fits(const byte *a, int size, const struct thing *t, int n)
 {
-    byte m[] = { 0, 17, 2, 0xDB, 0, 0, 6, tester, 0, 0x50, 0, 0, tester, module, q->bytes[0], q->bytes[1], q->bytes[2] };
-    int waited = 0, total = 0, tries = 1, i, r, n;
+    int i, at = 1;
 
-    if (!put(m, sizeof m)) return -1;
+    for (i = 0; i < n; ++i) {
+        if (at + 2 + t[i].bytes > size || a[at] != t[i].id >> 8 || a[at + 1] != (t[i].id & 255)) return 0;
+        part[i] = a + at + 2;
+        at += 2 + t[i].bytes;
+    }
+    return at == size || !t[0].bytes;
+}
+
+/* reads up to MOST values with one question (service 22) */
+static int ask(byte tester, byte module, const struct thing *t, int n, int ms)
+{
+    byte m[15 + 2 * MOST] = { 0, 15 + 2 * n, 2, 0xDB, 0, 0, 6, tester, 0, 0x50, 0, 0, tester, module, 0x22 };
+    const byte *a = in + 14;
+    int waited = 0, total = 0, tries = 1, odd = 0, i, r, size;
+
+    for (i = 0; i < n; ++i) { m[15 + 2 * i] = t[i].id >> 8; m[16 + 2 * i] = t[i].id & 255; }
+    if (!put(m, m[1])) return LOST;
     for (;;) {
-        if ((r = next(TICK)) < 0 || !network_on) return -1;
+        if ((r = next(TICK)) < 0 || !network_on) return LOST;
         if (r == 0) {
             waited += TICK; total += TICK;
-            if (waited >= ms || total >= LONGEST_WAIT) return 0;
+            if (waited >= ms || total >= LONGEST_WAIT) return odd ? ODD : SILENCE;
             continue;
         }
         if (in_size < 12 || in[2] != 2 || in[3] != 0xDB || in[6] != 6 || in[7] != tester || in[8] || in[9] != 0x50) continue;
-        if (in[10] == 0x0F || in[10] == 9) return 0; /* the CIC could not deliver it */
-        if ((in[10] != 12 && in[10] != 13) || in_size < 15 || in[12] != module) continue;
-        answer = in + 14;
-        n = in_size - 14;
-        if (n >= 3 && answer[0] == 0x7F && answer[1] == q->bytes[0]) {
-            if (answer[2] == 0x78) { waited = 0; ms = PENDING_WAIT; continue; }
-            if (answer[2] == 0x21 && tries++ < BUSY_TRIES) {
+        if (in[10] == 0x0F || in[10] == 9) return SILENCE; /* the CIC could not deliver it */
+        if ((in[10] != 12 && in[10] != 13) || in_size < 17 || in[12] != module) continue;
+        size = in_size - 14;
+        if (a[0] == 0x7F && a[1] == 0x22) {
+            if (a[2] == 0x78) { waited = 0; ms = PENDING_WAIT; continue; }
+            if (a[2] == 0x21 && tries++ < BUSY_TRIES) {
                 usleep(TICK_US * (BUSY_PAUSE / TICK));
-                if (!put(m, sizeof m)) return -1;
+                if (!put(m, m[1])) return LOST;
                 waited = 0;
                 continue;
             }
-            return n;
+            why = a[2];
+            return REFUSAL;
         }
-        if (n < q->answer_starts || answer[0] != q->bytes[0] + 0x40) continue;
-        for (i = 1; i < q->answer_starts && answer[i] == q->bytes[i]; ++i) ;
-        if (i == q->answer_starts) return n;
+        if (a[0] != 0x62) continue;
+        if (fits(a, size, t, n)) return ANSWER;
+        /* maybe a late answer to an earlier question, so the right one can still come */
+        for (i = 0; i < n; ++i) odd |= a[1] == t[i].id >> 8 && a[2] == (t[i].id & 255);
     }
 }
 
@@ -206,8 +225,8 @@ static int find_tester(void)
     for (i = 0; i < n && !given_up(); ++i) {
         int r;
         if (!sign_on(tries[i])) { LOG("# tester %02X: refused\n", tries[i]); continue; }
-        if ((r = ask(tries[i], GATEWAY, &who, FIND_WAIT)) == 0) r = ask(tries[i], BODY, &who, FIND_WAIT);
-        LOG("# tester %02X: %s\n", tries[i], r > 0 ? "answered" : r ? "lost" : "no answer");
+        if ((r = ask(tries[i], GATEWAY, &who, 1, FIND_WAIT)) == SILENCE) r = ask(tries[i], BODY, &who, 1, FIND_WAIT);
+        LOG("# tester %02X: %s\n", tries[i], r > 0 ? "answered" : r == LOST ? "lost" : "no answer");
         if (r > 0) return tries[i];
     }
     return 0;

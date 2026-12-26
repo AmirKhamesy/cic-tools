@@ -8,7 +8,7 @@ FAILS=0
 [ -n "${KEEP:-}" ] || trap 'chmod -R u+w "$W"; rm -rf "$W"' EXIT
 
 ok() {
- if "$@" > /dev/null 2>&1; then echo "ok   $NAME"; else echo "FAIL $NAME"; FAILS=$((FAILS + 1)); fi
+ if "$@" > /dev/null 2>&1; then echo "ok   $NAME"; else echo "FAIL $NAME"; echo "     $*, the log ends with: $(tail -2 "${STICK:-}/CICTOOLS.TXT" 2>/dev/null)"; FAILS=$((FAILS + 1)); fi
 }
 
 no() {
@@ -60,6 +60,7 @@ EOF
 case "$*" in *"${FAKE_CP_FAILS:-no such file}"*) exit 1 ;; esac
 exec /bin/cp "$@"
 EOF
+ printf '#!/bin/sh\n' > "$W/bin/sync" # the Mac's own takes long and there is no stick to pull out
  chmod 755 "$W/bin"/*
 }
 
@@ -196,10 +197,7 @@ flash_untouched() {
  [ ! -f "$ROOT/mount.log" ]
 }
 
-suite() {
- echo "== $SH"
- FLASH_LEFT_OPEN=
-
+install_and_boot() {
  new_cic
  NAME="refuses another software version"
  run_app install FAKE_VERSION=1
@@ -375,12 +373,19 @@ suite() {
  boot
  ok test "$(starts)" = 3
 
+ NAME="a crash report of the monitor does not hold them off"
+ : > "$BASE/state/starting"
+ : > "$ROOT/mnt/hbdebug/core/screen.1.core"
+ boot
+ ok booted "the last start did not finish, trying once more"
+ ok test "$(starts)" = 4
+
  NAME="a crash report during the last start holds them off"
  : > "$BASE/state/starting"
  : > "$ROOT/mnt/hbdebug/core/HmiMain.1.core"
  boot
  ok booted "held off: the iDrive wrote a crash report during the last start"
- ok test "$(starts)" = 3
+ ok test "$(starts)" = 4
  run_app install
 
  NAME="the iDrive going down after the start counts as a start that did not finish"
@@ -512,7 +517,9 @@ suite() {
  ok nothing_installed
  NAME="  its files untouched"
  ok test "$before" = "$(other_files)"
+}
 
+menu_and_switch() {
  new_cic
  NAME="menu shows what it found"
  run_menu ""
@@ -572,17 +579,14 @@ suite() {
  cp "$SRC/../apps/monitor/sync.sh" "$STICK/APPS/monitor/"
  echo one > "$L/log-0001.csv"; echo two > "$L/log-0002.csv"
  echo volume > "$ROOT/tmp/volume.log"
+ echo busy > "$ROOT/mnt/hbdebug/core/SystemLoad.log"; echo us > "$BASE/apps/monitor/last.txt"
  run_menu ""
  ok test "$(cat "$STICK/MONITOR-LOGS"/log-0001.csv "$STICK/MONITOR-LOGS"/log-0002.csv | tr '\n' ' ')" = "one two "
  ok test -f "$L/log-0001.csv"
  ok logged "monitor logs: 2 logs saved to USB"
  ok grep volume "$STICK/APPS/install/volume-log.txt"
- NAME="  and the menu lists them"
- ok grep -x logs "$SEEN.before"
- run_menu "logs"
- ok test "$(tr '\n' ' ' < "$SEEN.logs")" = "log-0001.csv log-0002.csv "
- ok test "$(cat "$SEEN.done")" = 0
- no menu_files_left
+ ok grep busy "$STICK/APPS/install/SystemLoad.log"
+ ok grep us "$STICK/APPS/install/monitor-last.txt"
  NAME="  a failed copy leaves nothing half done"
  echo three > "$L/log-0003.csv"
  run_menu "" FAKE_CP_FAILS=MONITOR-LOGS
@@ -595,6 +599,31 @@ suite() {
  ok test "$(cat "$STICK/APPS/install/saved/log-0004.part")" = busy
  no test -d "$BASE"
  rm -rf "$STICK/APPS/monitor"
+ NAME="the monitor has two programs"
+ new_cic
+ M=$STICK/APPS/monitor
+ mkdir -p "$M" "$BASE/apps/monitor/logs"
+ for f in run.sh read.sh screen.sh monitor screen OFL.txt; do echo "$f" > "$M/$f"; done
+ for f in rows screen.txt logs/log-0001.csv; do echo mine > "$BASE/apps/monitor/$f"; done
+ sleep 30 & fake=$!
+ echo $fake > "$ROOT/tmp/cictools-screen.pid"
+ (while kill -0 $fake 2> /dev/null; do sleep 0.1; done; rm -f "$ROOT/tmp/cictools-screen.pid") &
+ CICTOOLS_APPS=monitor run_app install
+ for f in run.sh read.sh screen.sh monitor screen OFL.txt; do ok cmp "$M/$f" "$BASE/apps/monitor/$f"; done
+ ok test -x "$BASE/apps/monitor/screen"
+ NAME="  an update closes the one that is open first"
+ ok logged "monitor: closed"
+ no kill -0 $fake
+ NAME="  keeps its settings and logs, what older versions chose goes"
+ ok sh -c "cd '$BASE/apps/monitor' && [ ! -f rows ] && [ -f screen.txt ] && [ -f logs/log-0001.csv ]"
+ NAME="  uninstall closes it and saves the settings"
+ sleep 30 & fake=$!
+ echo $fake > "$ROOT/tmp/cictools-screen.pid"
+ (while kill -0 $fake 2> /dev/null; do sleep 0.1; done; rm -f "$ROOT/tmp/cictools-screen.pid") &
+ run_app uninstall
+ no kill -0 $fake
+ ok sh -c "cd '$STICK/APPS/uninstall/saved' && [ -f monitor-screen.txt ] && [ ! -f monitor-OFL.txt ]"
+ ok nothing_installed
  NAME="menu install refused when REMOTE_HMI is off"
  new_cic
  run_menu "install volume" FAKE_REMOTE_HMI=vNICHT_AKTIV
@@ -657,10 +686,6 @@ suite() {
  rm -f "$W/seen".*
  ok open_menu
  ok saw before "stick 0.1.0"
- no saw before "only logs"
- rm -f "$W/seen".*
- ok open_menu logs
- ok saw before "only logs"
  NAME="  only once at a time"
  rm -f "$W/seen".*
  echo $$ > "$W/menu.pid"
@@ -687,21 +712,49 @@ suite() {
  ok saw after "app volume 0"
  NAME="  and leaves no files behind"
  no menu_files_left
+}
 
+# suite SHELL CHECKS
+suite() {
+ SH=/bin/$1
+ FLASH_LEFT_OPEN=
+ fake_tools
+ $2
  NAME="flash read only again after every run"
  ok test -z "$FLASH_LEFT_OPEN"
 }
 
-fake_tools
-for SH in /bin/ksh /bin/dash; do
- suite
+menu_screens() {
+ clang -g -fsanitize=address,undefined -Wall -fno-builtin -Wno-incompatible-library-redeclaration -o "$W/menu_test" test/menu_test.c &&
+  ASAN_OPTIONS=detect_leaks=0 "$W/menu_test" || FAILS=$((FAILS + 1))
+}
+
+script() {
+ sh "test/$1" "$W" || FAILS=$((FAILS + 1))
+}
+
+# part NAME COMMAND...: runs beside the others, in a folder of its own
+part() {
+ mkdir "$W/$1"
+ (
+  W=$W/$1
+  shift
+  "$@" 2>&1
+  exit $FAILS
+ ) > "$W/$1.out" || echo "$1" >> "$W/failed" &
+}
+
+for shell in ksh dash; do
+ part $shell-install suite $shell install_and_boot
+ part $shell-menu suite $shell menu_and_switch
 done
-echo "== plugin"
-sh test/plugin_test.sh "$W" || FAILS=$((FAILS + 1))
-echo "== menu screens"
-clang -g -fsanitize=address,undefined -Wall -fno-builtin -Wno-incompatible-library-redeclaration -o "$W/menu_test" test/menu_test.c || exit 1
-ASAN_OPTIONS=detect_leaks=0 "$W/menu_test" || FAILS=$((FAILS + 1))
-echo "== vercheck"
-sh test/vercheck_test.sh "$W" || FAILS=$((FAILS + 1))
-[ $FAILS = 0 ] && echo "all passed" || echo "$FAILS failed"
-[ $FAILS = 0 ]
+part plugin script plugin_test.sh
+part menu menu_screens
+part vercheck script vercheck_test.sh
+wait
+for p in ksh-install ksh-menu dash-install dash-menu plugin menu vercheck; do
+ echo "== $p"
+ grep -v "Terminated: 15" "$W/$p.out"
+done
+[ ! -f "$W/failed" ] && echo "all passed" || echo "failed: $(tr '\n' ' ' < "$W/failed")"
+[ ! -f "$W/failed" ]

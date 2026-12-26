@@ -12,6 +12,9 @@ for a in apps/*/; do
  mkdir -p "$D/APPS/$a"
  cp "out/$a/$a" apps/$a/*.sh "$D/APPS/$a/"
 done
+# the monitor has a second program, which draws
+./build/build.sh screen
+cp out/screen/screen apps/monitor/screen/font/OFL.txt "$D/APPS/monitor/"
 # the menu runs whenever the stick is in; the tools only run once installed from it
 for a in apps/*/; do : > "$D/APPS/$(basename "$a")/off"; done
 ./build/build.sh vercheck

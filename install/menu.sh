@@ -42,27 +42,16 @@ facts() {
    [ -d "$BASE/apps/$n" ] && i=1
    echo "app $n $i"
   done
-  [ "${CICTOOLS_OPEN:-}" = logs ] && echo "only logs"
-  for d in "$USB"/MONITOR-LOGS/*.csv "$BASE"/apps/monitor/logs/*.csv; do
-   [ -f "$d" ] && { echo "logs"; break; }
-  done
   echo "usb $USB"
   echo "log $LOG"
  } > "$T.facts"
 }
 
-# install, uninstall or list the logs, run here so it finishes even if the menu stops
+# install or uninstall, run here so it finishes even if the menu stops
 run() {
  wait $saver
  read what apps < "$T.do"
  rm -f "$T.go" "$T.do"
- if [ "$what" = logs ]; then
-  for d in "$USB"/MONITOR-LOGS/log-*.csv; do
-   [ -f "$d" ] && echo "${d##*/}"
-  done > "$T.logs"
-  echo 0 > "$T.done"
-  return
- fi
  case "$what" in
  install)
   if [ -n "$apps" ]; then CICTOOLS_APPS="$apps" ksh "$APP/install.sh"; else log "REFUSED: no apps picked"; false; fi
@@ -78,6 +67,7 @@ run() {
 
 # the monitor's logs that are not on the stick yet
 save_logs() {
+ sloginfo 2> /dev/null | grep "EIDE temperature" > "$APP/disk-temperature.txt" # the CIC notes it now and then, 530 is 53 degrees
  [ -f "$USB/APPS/monitor/sync.sh" ] && [ -d "$BASE/apps/monitor/logs" ] || return 0
  ksh "$USB/APPS/monitor/sync.sh"
  said=
@@ -85,12 +75,21 @@ save_logs() {
  log "monitor logs: ${said#.}"
 }
 
-# the last boot log, volume bar log and monitor log, to read on a computer
+# the last boot log and what the volume bar and the monitor say, to read on a computer
 [ -f "$BASE/boot.txt" ] && cp "$BASE/boot.txt" "$APP/boot.txt"
 [ -f "$R/tmp/volume.log" ] && cp "$R/tmp/volume.log" "$APP/volume-log.txt"
-for f in txt want log; do
+for f in txt want list log; do
  [ -f "$R/tmp/cictools-monitor.$f" ] && cp "$R/tmp/cictools-monitor.$f" "$APP/monitor-$f.txt"
 done
+[ -f "$R/tmp/cictools-screen.log" ] && cp "$R/tmp/cictools-screen.log" "$APP/screen-log.txt"
+for n in 1 2 3; do
+ [ -f "$BASE/apps/monitor/ended-$n.txt" ] && cp "$BASE/apps/monitor/ended-$n.txt" "$APP/monitor-ended-$n.txt"
+done
+[ -f "$BASE/apps/monitor/last.txt" ] && cp "$BASE/apps/monitor/last.txt" "$APP/monitor-last.txt"
+for f in PidinWDWarning.log PidinRESET.log SystemLoad.log CicHighEceUsaSecond.wdog; do # what ran when the CIC restarted itself
+ [ -f "$R/mnt/hbdebug/core/$f" ] && cp "$R/mnt/hbdebug/core/$f" "$APP/$f"
+done
+ls -l "$R/mnt/hbdebug/core" > "$APP/crash-files.txt" 2>&1 # screen.N.core: a memory fault in the monitor. HmiMain.N.core: the iDrive itself
 # the launcher and the CIC Tools page can both start it
 [ -f "$T.pid" ] && kill -0 "$(cat "$T.pid")" 2> /dev/null && exit 0
 rm -f "$T" "$T".*

@@ -16,6 +16,8 @@ LOG=$USB/CICTOOLS.TXT
 PLUGIN_RAN=$R/tmp/cictools-plugin-ran
 PLUGIN_LOADED=$R/tmp/cictools-plugin-loaded
 INSTALLED_NOW=$R/tmp/cictools-installed-now
+# while the monitor is open its .pid is there
+MONITOR=$R/tmp/cictools-screen
 FLASH_OPEN=
 
 flush() {
@@ -26,6 +28,23 @@ flush() {
 log() {
  echo "$*" >> "$LOG"
  flush
+}
+
+# closes the monitor, its reader finishes the log
+stop_monitor() {
+ pid=
+ [ -f "$MONITOR.pid" ] && read pid < "$MONITOR.pid"
+ [ -n "$pid" ] && kill "$pid" 2> /dev/null || return 0
+ n=0
+ while [ $n -lt 10 ]; do
+  busy=
+  [ -f "$MONITOR.pid" ] && busy=1
+  for f in "$BASE"/apps/monitor/logs/*.part; do [ -f "$f" ] && busy=1; done
+  [ -n "$busy" ] || break
+  sleep 1
+  n=$((n + 1))
+ done
+ log "monitor: closed"
 }
 
 # a folder with our name but someone else's manifest is not ours
