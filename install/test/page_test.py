@@ -24,7 +24,7 @@ def can_be_grey():  # BMW's property 1
 
 every = [int(e.get("id")) for e in app.iter() if e.get("id") and e.tag != "property"]
 actions, models, pages = ids("actions/*"), ids("models/*"), ids("hmiStates/*")
-rows = [e for e in app.iter() if e.tag in ("button", "radiobutton", "label")]
+rows = [e for e in app.iter() if e.tag in ("button", "radiobutton", "label", "list")]
 check(len(every) == len(set(every)), "every number is used once")
 check(all(int(e.get("action")) in actions for e in rows if e.get("action")), "every row has its action")
 check(all(int(e.get(m)) in models for e in rows for m in ("model", "textModel") if e.get(m)), "every row has its models")

@@ -29,7 +29,7 @@ save_logs() {
   a=${f%/*}
   cp "$f" "$SAVED/${a##*/}-${f##*/}"
  done
- for f in "$BASE"/apps/*/logs/*.csv "$BASE"/apps/*/logs/*.part; do
+ for f in "$BASE"/apps/*/logs/*.csv "$BASE"/apps/*/logs/*.part "$BASE"/apps/*/saved/*.txt; do
   [ -f "$f" ] && cp "$f" "$SAVED/${f##*/}"
  done
  flush
@@ -80,7 +80,7 @@ remove_base() {
 }
 
 log "== uninstall"
-stop_monitor
+stop_screens
 save_logs
 remove_plugin
 remove_base

@@ -7,5 +7,6 @@
 #define clock_gettime mock_clock
 #define alarm mock_alarm
 #define KNOB_FILE in_root("/tmp/cictools-knob")
+#define PAGE_FILE in_root("/tmp/cictools-screen.page")
 #define MENU_PID in_root("/tmp/cictools-menu.pid")
 extern const char *in_root(const char *);

@@ -76,6 +76,11 @@ make_stick() {
  echo "$1" > "$A/install/version"
  printf '#!/bin/sh\n[ "$1" = sums ] && { [ -n "${FAKE_DAMAGED:-}" ] && echo "$FAKE_DAMAGED" && exit 3; exit 0; }\nexit ${FAKE_VERSION:-0}\n' > "$A/install/vercheck"
  : > "$A/install/sums"
+ mkdir -p "$A/codes"
+ cp ../apps/codes/*.sh "$A/codes/"
+ printf '#!/bin/sh\necho "= $LD_LIBRARY_PATH $2" > "$1"\n' > "$A/codes/codes"
+ echo "list $1" > "$A/codes/faults.dat"
+ echo "screen $1" > "$A/codes/screen"
  cat > "$A/volume/run.sh" <<'EOF'
 echo started >> "$APP/ran"
 [ -n "${CRASH_HMI:-}" ] && rm -f "$CICTOOLS_ROOT/hmi-up"
@@ -90,7 +95,7 @@ EOF
  # what the menu runs, with a stand-in for the menu program
  cp install.sh uninstall.sh menu.sh "$A/install/"
  cp test/menu_mock.sh "$A/install/menu"
- chmod 755 "$A/install/vercheck" "$A/volume/volume" "$A/install/menu"
+ chmod 755 "$A/install/vercheck" "$A/volume/volume" "$A/codes/codes" "$A/install/menu"
  : > "$A/install/off"
  : > "$A/uninstall/off"
 }
@@ -321,6 +326,10 @@ install_and_boot() {
  ok sh -c "[ \"\$(cat '$ROOT/mount.log')\" = \"\$(printf -- '-uw /mnt/EFS_RO\n-ur /mnt/EFS_RO')\" ]"
  NAME="  app and tools on the hard disk"
  ok sh -c "cmp '$STICK/APPS/volume/volume' '$BASE/apps/volume/volume' && cmp '$STICK/APPS/volume/guard.sh' '$BASE/apps/volume/guard.sh' && test -x '$BASE/start.sh' && test -x '$BASE/vercheck'"
+ NAME="  the code reader starts with BMW's libraries"
+ ok sh -c "CICTOOLS_ROOT='$ROOT' $SH '$BASE/apps/codes/read.sh' && grep -q '^= /usr/lib:.* $BASE/apps/codes/faults.dat' '$ROOT/tmp/cictools-codes.txt'"
+ NAME="  with its list, its screen and the script that saves"
+ ok sh -c "for f in faults.dat screen screen.sh reader.sh clear.sh save.sh; do cmp '$STICK/APPS/codes/'\$f '$BASE/apps/codes/'\$f || exit 1; done"
  NAME="  apps that are off on the stick are left out"
  no test -e "$BASE/apps/sometool"
  NAME="  version written"
@@ -545,7 +554,10 @@ menu_and_switch() {
  ok test -f "$PLUGIN/CicTools.manifest"
  ok saw after "installed 0.1.0"
  ok saw after "app volume 1"
+ ok saw after "app codes 0"
  ok saw after "boot pending"
+ NAME="  and only those"
+ no test -e "$BASE/apps/codes"
  NAME="  without telling to put an off file back"
  no logged "off file back"
  NAME="  and starts them at boot"
@@ -614,8 +626,26 @@ menu_and_switch() {
  NAME="  an update closes the one that is open first"
  ok logged "monitor: closed"
  no kill -0 $fake
+ NAME="  the fault codes and their reader too"
+ sleep 30 & fake=$!
+ sleep 30 & other=$!
+ echo $fake > "$ROOT/tmp/cictools-codes-screen.pid"
+ echo $other > "$ROOT/tmp/cictools-codes.pid"
+ CICTOOLS_APPS=monitor run_app install
+ ok logged "fault codes: closed"
+ no kill -0 $fake
+ no kill -0 $other
+ NAME="  but not while codes are cleared"
+ (sleep 2; echo done > "$ROOT/cleared"; rm -f "$ROOT/tmp/cictools-codes.pid") & other=$!
+ echo $other > "$ROOT/tmp/cictools-codes.pid"
+ printf c > "$ROOT/tmp/cictools-codes.mode"
+ CICTOOLS_APPS=monitor run_app install
+ ok test -f "$ROOT/cleared"
+ rm -f "$ROOT"/tmp/cictools-codes*.pid "$ROOT/tmp/cictools-codes.mode"
  NAME="  keeps its settings and logs, what older versions chose goes"
  ok sh -c "cd '$BASE/apps/monitor' && [ ! -f rows ] && [ -f screen.txt ] && [ -f logs/log-0001.csv ]"
+ mkdir -p "$BASE/apps/codes/saved"
+ echo backup > "$BASE/apps/codes/saved/cleared-1.txt"
  NAME="  uninstall closes it and saves the settings"
  sleep 30 & fake=$!
  echo $fake > "$ROOT/tmp/cictools-screen.pid"
@@ -623,6 +653,8 @@ menu_and_switch() {
  run_app uninstall
  no kill -0 $fake
  ok sh -c "cd '$STICK/APPS/uninstall/saved' && [ -f monitor-screen.txt ] && [ ! -f monitor-OFL.txt ]"
+ NAME="  and the codes that were cleared"
+ ok test "$(cat "$STICK/APPS/uninstall/saved/cleared-1.txt")" = backup
  ok nothing_installed
  NAME="menu install refused when REMOTE_HMI is off"
  new_cic
@@ -703,6 +735,23 @@ menu_and_switch() {
  ok switch volume on
  ok test "$(starts)" = $((before + 2))
  rm -f "$ROOT/tmp/volume.pid"
+ NAME="menu installs both and removes the one unchecked later"
+ run_menu "install codes volume"
+ ok saw after "app codes 1"
+ ok saw after "app volume 1"
+ mkdir "$BASE/apps/other"
+ : > "$BASE/apps/volume/modern"
+ run_menu "install codes"
+ ok saw done 0
+ ok saw after "app codes 1"
+ ok saw after "app volume 0"
+ no test -e "$BASE/apps/volume/volume"
+ ok logged "removed: volume"
+ NAME="  its settings stay"
+ ok test -f "$BASE/apps/volume/modern"
+ NAME="  but nothing the stick does not know"
+ ok test -d "$BASE/apps/other"
+ rmdir "$BASE/apps/other"
  NAME="menu uninstall"
  run_menu "install volume"
  run_menu "uninstall"

@@ -7,8 +7,6 @@
 #define WORKS_WELL 60000
 #define ROOM_KNOWN 2000 /* ms after the start of a recording, then "log full" is about this one */
 #define AT_ONCE 10000 /* full this soon means there is no room for another log */
-#define WRITE_NEW 0x301 /* write only, create, truncate */
-#define WRITE_OVER 0x101 /* write only, create */
 #define LIST_WAIT 15000 /* ms, a stick that does not answer does not hold up the list */
 
 static const char *files, *reader, *app;
@@ -18,29 +16,7 @@ static int readers, reader_over, touched, new_status; /* touched: the owner may 
 static char most_digit = '0', list_digit = '0';
 static long heard, reader_since;
 
-static const char *path(const char *folder, const char *name)
-{
-    static char to[MAX_PATH + 20];
-    add(add(to, folder), name);
-    return to;
-}
-
-static int read_file(const char *name, char *to, int most) /* as a text, returns its length */
-{
-    int fd = open(name, 0), n = 0;
-    if (fd >= 0) { n = read(fd, to, most - 1); close(fd); }
-    to[n > 0 ? n : 0] = 0;
-    return n > 0 ? n : 0;
-}
-
-static int write_file(const char *name, int how, const void *from, int n)
-{
-    int fd = open(name, how, 0644), done;
-    if (fd < 0) return -1;
-    done = write(fd, from, n);
-    close(fd);
-    return done == n ? 0 : -1;
-}
+#include "../../../shared/files.h"
 
 static char next_digit(char c) { return c == '9' ? '0' : c + 1; }
 
@@ -118,16 +94,6 @@ static void keep_reader(void)
     live = 0;
     status = "Nothing reads the car. Close the monitor and open it again";
     end_recording(0);
-}
-
-static int whole(const char *s, int *to) /* 1 = it is a number */
-{
-    int minus = *s == '-', v = 0;
-    if (minus) ++s;
-    if (!digit(*s)) return 0;
-    for (; digit(*s); ++s) v = v * 10 + *s - '0';
-    *to = minus ? -v : v;
-    return 1;
 }
 
 static const char *take_status(const char *s)

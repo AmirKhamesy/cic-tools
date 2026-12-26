@@ -112,15 +112,4 @@ static char *add_number(char *to, int v, int decimals)
     return to;
 }
 
-static char *add_clock(char *to, int s) /* 2:05 */
-{
-    to = add_number(to, s / 60, 0);
-    *to++ = ':'; *to++ = (char)('0' + s % 60 / 10); *to++ = (char)('0' + s % 10); *to = 0;
-    return to;
-}
-
 static int same(const char *a, const char *b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
-
-static int starts(const char *s, const char *with) { while (*with) if (*s++ != *with++) return 0; return 1; }
-
-static const char *next_word(const char *s) { while (*s && *s != ' ' && *s != '\n') ++s; return *s == ' ' ? s + 1 : s; }

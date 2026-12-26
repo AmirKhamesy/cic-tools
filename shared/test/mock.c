@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <time.h>
@@ -46,23 +47,28 @@ static void look(void)
 }
 
 /* files: with the CIC's flags, and a memory that can be full */
+static int is_memory(int f)
+{
+    char path[1024];
+    return fcntl(f, F_GETPATH, path) == 0 && strlen(path) > 3 && !strcmp(path + strlen(path) - 3, "/as");
+}
+
 int mock_open(const char *path, int how, ...)
 {
+    int f;
     look();
     if (drawing) bad("a file is opened while drawing");
-    return openat(AT_FDCWD, path, (how & 3) | (how & 0x100 ? O_CREAT : 0) | (how & 0x200 ? O_TRUNC : 0) | O_CLOEXEC, 0644);
+    f = openat(AT_FDCWD, path, (how & 3) | (how & 0x100 ? O_CREAT : 0) | (how & 0x200 ? O_TRUNC : 0) | O_CLOEXEC, 0644);
+    if (f < 0 || !(how & 3) || !is_memory(f) || flock(f, LOCK_EX | LOCK_NB) == 0) return f;
+    close(f); /* only one program can write to the memory of another one */
+    errno = EBUSY;
+    return -1;
 }
 
 long mock_read(int f, void *to, unsigned n)
 {
     if (drawing) bad("a file is read while drawing");
     return read(f, to, n);
-}
-
-static int is_memory(int f)
-{
-    char path[1024];
-    return fcntl(f, F_GETPATH, path) == 0 && strlen(path) > 3 && !strcmp(path + strlen(path) - 3, "/as");
 }
 
 long mock_write(int f, const void *from, unsigned n)
@@ -129,8 +135,8 @@ int spawn(const char *path, int n, const int *files, const void *how, char *cons
 }
 
 /* the memory of BMW's programs: one area, and the name is in a file next to it */
-#define AREA 0x9200000u
-#define AREA_SIZE 0x10000u
+#define AREA 0x9630000u
+#define AREA_SIZE 0xf0000u
 int devctl(int f, int what, void *to, unsigned n, int *got)
 {
     unsigned *m = to;

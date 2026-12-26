@@ -42,14 +42,15 @@ char **m_environ = fake_env;
 static int script_there = 1, null_opens = 1, mark_opens = 1, marked, mark_closed, spawns, closed = -1;
 static char tries, *missing = "";
 static int synced, sync_works = 1, volume_off, open_files, apps_made, destroyed;
-static int stick_in, modern_there, shown, on[300], first_new_after_sync;
-static char text[300][48], app_name[32];
-static struct delegate focus[300], press[300], focus_detail[300], visible_detail[300], data[300];
+static int stick_in, modern_there, shown, on[350], first_new_after_sync;
+static char text[350][48], app_name[32];
+static struct delegate focus[350], press[350], focus_detail[350], visible_detail[350], data[350];
 static char page[PAGE_BYTES];
 static int no_detail, screen_there = 1;
-static char watch_id, clock_text[20], logs_text[6000], copy_text_now[60], sum_text[2000], sum_path[200], list[300][MAX_ROWS][48];
-static int list_rows[300], wants[300], clocks, stick_asked, picked;
+static char watch_id, clock_text[20], logs_text[6000], copy_text_now[60], sum_text[2000], sum_path[200], list[350][MAX_ROWS][48];
+static int list_rows[350], wants[350], clocks, stick_asked, picked;
 static struct { int good, day, month, year, hour, minute; } car = { 1, 24, 12, 2026, 20, 5 };
+static int no_apps;
 static int later;
 static const struct task *task;
 static unsigned int task_ms;
@@ -64,6 +65,7 @@ int m_access(const char *path, int mode)
     if (!strcmp(path, VOLUME_OFF)) return volume_off ? 0 : -1;
     if (!strcmp(path, STICK_MENU)) { stick_asked++; return stick_in ? 0 : -1; }
     if (!strcmp(path, VOLUME_MODERN)) return modern_there ? 0 : -1;
+    if (!strcmp(path, CODES_SCREEN) || !strcmp(path, VOLUME_APP)) return no_apps ? -1 : 0;
     return script_there && (!strcmp(path, SCRIPT) || !strcmp(path, SWITCH) || !strcmp(path, OPEN) || !strcmp(path, LIST_LOGS) || !strcmp(path, COPY_LOGS) || (screen_there && !strcmp(path, SCREEN))) && mode == READABLE ? 0 : -1;
 }
 int m_read(int fd, void *to, unsigned int n)
@@ -458,6 +460,33 @@ int main(int argc, char **argv)
         wait_once();
         check(!later && watch_id == NO_PAGE, "the first page ends the watch too");
         check(!open_files, "no file left open");
+    } else if (!strcmp(c, "codes")) {
+        int i;
+        tries = '3';
+        pluginAppInfo.create(0, "CicTools", 0, 0);
+        open_tools();
+        check(!strcmp(text[CODES_LINK], "Fault codes") && spawns == 1, "the first page leads to the fault codes");
+        go_detail(visible_detail[CODES_PAGE], 1);
+        check(spawns == 2 && !strcmp(spawn_argv[1], CODES_SCREEN) && !spawn_argv[2] && page[0] == 'C', "opening its page from there opens them, the page is known first");
+        go(focus[CODES_PAGE]); go_detail(focus_detail[CODES_PAGE], 1);
+        check(spawns == 2 && !strcmp(text[CODES_TEXT], "Open fault codes"), "  only once");
+        press[PRESS_CODES].call(press[PRESS_CODES].object, "");
+        check(spawns == 3 && page[0] == 'C', "a press opens them again");
+        go_detail(focus_detail[CODES_PAGE], 0);
+        check(page[0] == NO_PAGE, "they hear that their page is gone");
+        i = spawns;
+        go_detail(focus_detail[CODES_PAGE], 1);
+        check(spawns == i && page[0] == 'C', "  and that it is back, without a second start");
+        check(!later && !open_files, "nothing waits, no file left open");
+    } else if (!strcmp(c, "no-apps")) {
+        tries = '3';
+        no_apps = 1;
+        pluginAppInfo.create(0, "CicTools", 0, 0);
+        open_tools();
+        check(!strcmp(text[CODES_LINK], "Fault codes (not installed)") && !strcmp(text[VOLUME_LINK], "Volume bar (not installed)"), "says which apps are not installed");
+        go(focus[CODES_PAGE]);
+        go(press[PRESS_CODES]);
+        check(spawns == 1 && !strncmp(text[CODES_TEXT], "Not installed", 13), "and does not start one");
     } else if (!strcmp(c, "clock")) {
         tries = '3';
         pluginAppInfo.create(0, "CicTools", 0, 0);

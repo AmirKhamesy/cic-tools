@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Makes apps/monitor/screen/font.h: the letters and digits of the monitor, cut into rectangles.
+"""Makes shared/font.h: the letters and digits of the screens, cut into rectangles.
 
 Run:   python3 tools/make_font.py        (needs Pillow, only after a change of the sizes below)
-The font is Barlow Semi Condensed, SIL Open Font License, see apps/monitor/screen/font/OFL.txt
+The font is Barlow Semi Condensed, SIL Open Font License, see shared/font/OFL.txt
 """
 import os
 from PIL import Image, ImageDraw, ImageFont
 
-SCREEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'apps', 'monitor', 'screen')
-FONTS = os.path.join(SCREEN, 'font')
+SHARED = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared')
+FONTS = os.path.join(SHARED, 'font')
 LEVELS = 4  # background, two shades for the edge, ink
 CAP = 0.7  # height of a capital in the font's own size
 LETTERS = [chr(c) for c in range(32, 127)] + ['\u00b0']
@@ -78,7 +78,7 @@ def main():
             out.append(' {%d, {%s}, %d},' % (first_piece, ', '.join(map(str, n)), wide))
         out.append('};')
         out.append('static const struct font %s = {%s_glyphs, %d, %d, %d, %d};' % (name, name, cap, above, h, only_digits))
-    open(os.path.join(SCREEN, 'font.h'), 'w').write('\n'.join(out) + '\n')
+    open(os.path.join(SHARED, 'font.h'), 'w').write('\n'.join(out) + '\n')
     print(len(pieces), 'pieces,', len(pieces) * 4 // 1024, 'KB')
 
 

@@ -21,10 +21,10 @@ give_up() {
  exit 1
 }
 
-# sets FILES to an app's program files on the stick: its scripts, its binaries and the license of its letters
+# sets FILES to an app's program files on the stick: its scripts, its binaries, its texts and the license of its letters
 app_files() {
  FILES=
- for f in "$USB/APPS/$1"/*.sh "$USB/APPS/$1/$1" "$USB/APPS/$1/screen" "$USB/APPS/$1/OFL.txt"; do
+ for f in "$USB/APPS/$1"/*.sh "$USB/APPS/$1/$1" "$USB/APPS/$1/screen" "$USB/APPS/$1/OFL.txt" "$USB/APPS/$1"/*.dat; do
   [ -f "$f" ] && FILES="$FILES $f"
  done
 }
@@ -177,6 +177,22 @@ copy_files() {
  rm -f "$BASE/apps/monitor/rows" # what older versions showed
 }
 
+# an installed app the menu offered but that was not picked: only its programs go, its logs and settings stay
+remove_unpicked() {
+ [ -n "${CICTOOLS_APPS:-}" ] || return 0
+ for d in "$BASE/apps"/*; do
+  n=${d##*/}
+  [ -f "$d/run.sh" ] && [ -f "$USB/APPS/$n/run.sh" ] || continue
+  case " $APPS " in *" $n "*) continue ;; esac
+  app_files "$n"
+  rm -f "$d/run.sh"
+  for f in $FILES; do rm -f "$d/${f##*/}"; done
+  [ -f "$d/run.sh" ] && give_up "could not remove $n"
+  log "removed: $n"
+ done
+ flush
+}
+
 # the library first and the manifest last, HmiMain only looks at folders with a manifest
 install_plugin() {
  [ -n "$FLASH_WRITES" ] || return 0
@@ -206,8 +222,9 @@ check_cic
 check_remote_hmi
 check_plugin
 check_space
-stop_monitor
+stop_screens
 copy_files
+remove_unpicked
 install_plugin
 reset_guard
 echo > "$INSTALLED_NOW" 2>/dev/null

@@ -16,8 +16,9 @@ LOG=$USB/CICTOOLS.TXT
 PLUGIN_RAN=$R/tmp/cictools-plugin-ran
 PLUGIN_LOADED=$R/tmp/cictools-plugin-loaded
 INSTALLED_NOW=$R/tmp/cictools-installed-now
-# while the monitor is open its .pid is there
+# while the monitor, the fault codes or their reader run their .pid is there
 MONITOR=$R/tmp/cictools-screen
+CODES=$R/tmp/cictools-codes
 FLASH_OPEN=
 
 flush() {
@@ -30,8 +31,27 @@ log() {
  flush
 }
 
-# closes the monitor, its reader finishes the log
-stop_monitor() {
+# clearing fault codes takes a moment, it is not stopped half way
+wait_for_clear() {
+ n=0
+ while [ $n -lt 240 ]; do
+  mode= pid=
+  [ -f "$CODES.mode" ] && read mode < "$CODES.mode"
+  [ -f "$CODES.pid" ] && read pid < "$CODES.pid"
+  [ "$mode" = c ] && [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null || return 0
+  sleep 1
+  n=$((n + 1))
+ done
+}
+
+# closes the fault codes, then the monitor, its reader finishes the log
+stop_screens() {
+ wait_for_clear
+ for f in "$CODES-screen.pid" "$CODES.pid"; do
+  pid=
+  [ -f "$f" ] && read pid < "$f"
+  [ -n "$pid" ] && kill "$pid" 2> /dev/null && log "fault codes: closed"
+ done
  pid=
  [ -f "$MONITOR.pid" ] && read pid < "$MONITOR.pid"
  [ -n "$pid" ] && kill "$pid" 2> /dev/null || return 0

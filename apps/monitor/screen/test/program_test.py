@@ -1,104 +1,22 @@
 #!/usr/bin/env python3
 """Runs screen.sh and the screen program on the Mac against a fake CIC: program_test.py PROGRAM EMPTY_FOLDER [name of one test]
 Everything the program takes has to be back at the end, whatever happens to it. Each test has its own CIC, they run side by side."""
-import os, re, shutil, signal, struct, subprocess, sys, threading, time
+import os, re, signal, subprocess, sys, time
 
-PROGRAM, WORK = sys.argv[1:3]
-ONLY = sys.argv[3] if len(sys.argv) > 3 else None
 HERE = os.path.dirname(os.path.abspath(__file__))
-FAST = 10
-ORDER = (0, 6, 1, 3, 4, 5, 7, 2)
-LAYERS = 8
-CAMERA = 6
-CONTROLLER, TURNS, COPY, SOUND = 0x9202000, 0x9204000, 0x9206000, 0x85b4444
-MODE = CONTROLLER + 0xb4
-PRESSES = TURNS + 0x94
-REST = 'rest'
-results = []
+sys.path.insert(0, HERE + '/../../../../shared/test')
+from cic import *
 
 
-class Cic:
-    def __init__(self, name, shell): # the program only takes short names like /proc/123
-        self.shell, self.root = shell, os.path.join(WORK, name)
-        self.app = self.root + '/mnt/hbdebug/cic-tools/apps/monitor'
-        for d in ('/tmp', '/fs', '/proc/11', '/proc/77'):
-            os.makedirs(self.root + d)
+class Monitor(Cic):
+    def prepare(self):
         os.makedirs(self.app + '/logs')
-        shutil.copy(HERE + '/../../screen.sh', self.app)
-        os.symlink(os.path.abspath(PROGRAM), self.app + '/screen')
         self.write(self.app + '/read.sh', 'echo "$1" >> "$CICTOOLS_ROOT/readers"\n')
-        with open(self.root + '/screen', 'wb') as f:
-            f.write(struct.pack('<8i', 0, 0, 1, 0, 0, 0, 0, 0) + struct.pack('<8i', 0, 0, 1279, 479, 0, 0, 1279, 479) * LAYERS)
-            f.write(struct.pack('<8I', *ORDER) + bytes(5 * 4 + 1280 * 480 * 4 + 100))
-        self.write(self.root + '/proc/11/name', 'usr/HBproject/CicHighEceUsaRoot')
-        self.memory(11, 0x8040000, 0x464c457f); self.memory(11, 0x8040084, 0x466444); self.memory(11, 0x804009c, 0x84a7444)
-        self.memory(11, SOUND, 0x842fb80); self.memory(11, SOUND + 8, 0x10017); self.memory(11, SOUND + 0x4c, 38); self.memory(11, SOUND + 0x60, 0)
-        self.write(self.root + '/proc/77/name', 'usr/Hmi/bin/HmiMain')
-        for at, v in ((0x8040000, 0x464c457f), (0x8040084, 0x1139924), (0x804009c, 0x917a924), (0x920fffc, 0),
-                      (CONTROLLER, 0x917eb60), (MODE, 3), (CONTROLLER + 0x44, COPY), (COPY + 0x20, 100 << 16),
-                      (TURNS, 0x920c874), (TURNS + 0x84, 100 << 16), (PRESSES, 0x920c830)):
-            self.memory(77, at, v)
-        self.position, self.presses = 100, 0
         self.values = {'oil': 100}
         self.words, self.ends, self.silent = 'Live', False, False
         self.count = 0
-        self.page = 'M----'
-        self.write(self.tmp('screen.page'), self.page)
-        self.before = open(self.root + '/proc/77/as', 'rb').read()
 
-    def tmp(self, name):
-        return self.root + '/tmp/cictools-' + name
-
-    @staticmethod
-    def write(name, text):
-        with open(name, 'w') as f:
-            f.write(text)
-
-    @staticmethod
-    def read(name):
-        try:
-            with open(name) as f:
-                return f.read()
-        except OSError:
-            return ''
-
-    def has(self, name):
-        return os.path.exists(self.tmp(name))
-
-    def memory(self, pid, at, value=None):
-        name = '%s/proc/%d/as' % (self.root, pid)
-        f = os.open(name, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            if value is None:
-                return struct.unpack('<I', os.pread(f, 4, at))[0]
-            os.pwrite(f, struct.pack('<I', value), at)
-        finally:
-            os.close(f)
-
-    # the screen: on, view, order, bad, updates, hang, full, no_picture, dots
-    def screen(self, at, value=None):
-        f = os.open(self.root + '/screen', os.O_RDWR)
-        try:
-            if value is None:
-                return struct.unpack('<i', os.pread(f, 4, at * 4))[0]
-            os.pwrite(f, struct.pack('<i', value), at * 4)
-        finally:
-            os.close(f)
-
-    def on(self, layer, value=None): return self.screen(layer, value)
-    def order(self): return tuple(self.screen(72 + i) for i in range(LAYERS))
-    def bad(self): return self.screen(80)
-    def hang(self): self.screen(82, 1)
-    def full(self): self.screen(83, 1)
-    def no_picture(self): self.screen(84, 1)
-    def picture(self): return open(self.root + '/screen', 'rb').read()[85 * 4:85 * 4 + 1280 * 480 * 4]
-    def mode(self, value=None): return self.memory(77, MODE, value)
-    def sound(self, value): self.memory(11, SOUND + 0x4c, value)
-
-    def start(self, view=None):
-        env = dict(os.environ, CICTOOLS_ROOT=self.root, FAST=str(FAST), ASAN_OPTIONS='detect_leaks=0:handle_segv=0')
-        with open(self.root + '/errors', 'a') as e:
-            return subprocess.Popen([self.shell, self.app + '/screen.sh'] + ([view] if view else []), env=env, stdout=e, stderr=e, stdin=subprocess.DEVNULL, start_new_session=True)
+    def want(self): return self.read(self.tmp('monitor.want'))
 
     # the reader: a new page now and then for as long as it is wanted
     def serve(self):
@@ -114,69 +32,6 @@ class Cic:
         page = text.encode().ljust(4095, b'\0') + str(self.count).encode()
         with open(self.tmp('monitor.txt'), 'r+b' if self.has('monitor.txt') else 'wb') as f:
             f.write(page)
-
-    def until(self, what, seconds=8):
-        end = time.time() + seconds
-        while time.time() < end:
-            self.serve()
-            if what():
-                return True
-            time.sleep(0.015)
-        return False
-
-    def rest(self, seconds):
-        self.until(lambda: False, seconds)
-
-    def turn(self, by):
-        self.position += by
-        self.memory(77, TURNS + 0x84, (self.position & 0xffff) << 16)
-        self.rest(0.08)
-
-    def key(self, field, bits):
-        for state in (1, 0):
-            self.presses = (self.presses + 1) & 0xff
-            self.memory(77, PRESSES + 0x90, field); self.memory(77, PRESSES + 0x94, bits); self.memory(77, PRESSES + 0x88, state)
-            self.memory(77, PRESSES + 0x84, self.presses)
-            self.rest(0.08)
-
-    def press(self): self.key(0x1e, 1)
-    def back(self): self.key(0, 2)
-    def shows(self): return self.on(5) == 1 and self.mode() == 0
-    def log(self): return self.read(self.tmp('screen.log'))
-    def want(self): return self.read(self.tmp('monitor.want'))
-
-    def kill(self, how):
-        pid = int(self.read(self.tmp('screen.pid')) or 0)
-        if pid < 2: raise RuntimeError('it does not run') # 0 would be this test itself
-        os.kill(pid, how)
-
-
-def ended(p):
-    return p.poll() is not None
-
-
-def all_back(c, p, mode=3, tidy=True, seconds=8):
-    """What has to be true whatever happened"""
-    yes = c.until(lambda: ended(p), seconds)
-    wrong = []
-    if not yes: wrong.append('still runs')
-    if c.mode() != mode: wrong.append('knob in mode %d' % c.mode())
-    if [c.on(i) for i in range(LAYERS)] != [0, 0, 1, 0, 0, 0, c.on(CAMERA), 0]: wrong.append('layers')
-    if c.order() != ORDER: wrong.append('order %s' % (c.order(),))
-    if c.bad(): wrong.append('%d mistakes' % c.bad())
-    if tidy and [f for f in ('screen.own', 'screen.pid', 'screen.open', 'screen.logs') if c.has(f)]: wrong.append('files')
-    now = bytearray(open(c.root + '/proc/77/as', 'rb').read())
-    for at in (MODE, TURNS + 0x84, PRESSES + 0x84, PRESSES + 0x88, PRESSES + 0x90, PRESSES + 0x94, COPY + 0x20, CONTROLLER):
-        now[at:at + 4] = c.before[at:at + 4]
-    if now != c.before: wrong.append("HmiMain's memory")
-    if 'Sanitizer' in c.read(c.root + '/errors'): wrong.append('sanitizer')
-    if wrong: print('       %s: %s' % (c.root, ', '.join(wrong)))
-    return not wrong
-
-
-def opened(c, view=None):
-    p = c.start(view)
-    return p, c.until(c.shows)
 
 
 def test_open(c, check):
@@ -283,6 +138,10 @@ def test_busy(c, check):
     c.rest(0.1)
     c.mode(3)
     check(c.until(c.shows), 'the knob is only ready a little later: it looks again')
+    c.cut_off(); c.rest(0.3)
+    c.connect(OTHER_TURNS); c.rest(0.3)
+    c.press(); c.press()
+    check('turns moved' in c.log() and c.until(lambda: c.want()[2:3] == 'R'), 'the iDrive connects to its knob again: it works where it is now')
     c.back()
     check(all_back(c, p), '  and closes as always')
     os.unlink(c.tmp('knob'))
@@ -298,7 +157,7 @@ def test_busy(c, check):
     os.unlink(c.tmp('knob'))
     c.mode(2)
     p = c.start()
-    check(all_back(c, p, mode=2) and 'the knob was not found' in c.log() and 'ended with 3' in c.log(), 'the knob is never ready: says why and closes')
+    check(all_back(c, p, mode=2) and 'the knob is not free' in c.log() and 'ended with 3' in c.log(), 'the knob is never ready: says why and closes')
     check(not [t for f in ('settings.h', 'gauges.h', 'graphs.h', 'warm.h', 'units.h', 'main.c') for t in re.findall(r'"([^"]*)"', re.sub(r'NOTE\([^;]*;|#include.*', '', open(os.path.join(HERE, '..', f)).read())) if re.search('knob|controller', t, re.I)], 'no text on the screen is about the knob')
 
 
@@ -319,9 +178,9 @@ def test_trouble(c, check):
     check(c.on(5) == 1 and not c.on(4), '  and leaves the other one alone')
     c.on(5, 0)
     p, ok = opened(c)
-    c.memory(77, CONTROLLER, 0)
+    c.memory(77, CONTROLLER, 0); c.hmi(0)
     check(ok and all_back(c, p, mode=0) and 'nothing to give back' in c.log(), 'HmiMain gone: writes nothing there and closes')
-    c.memory(77, CONTROLLER, 0x917eb60); c.mode(3)
+    c.memory(77, CONTROLLER, 0x917eb60); c.hmi(1); c.mode(3)
     p, ok = opened(c)
     c.mode(1)
     check(ok and all_back(c, p, mode=1), 'the iDrive goes to sleep: closes and leaves its mode alone')
@@ -333,10 +192,22 @@ def test_trouble(c, check):
     check(all_back(c, p) and 'HmiMain is not there' in c.log(), 'another software version: closes')
 
 
+def test_writer(c, check):
+    f = c.writer() # another program of ours has the knob
+    p = c.start()
+    c.until(lambda: 'another program' in c.log())
+    c.rest(0.5)
+    check(not ended(p) and c.mode() == 3 and c.log().count('another program') == 1, 'another program writes to HmiMain: waits')
+    f.close()
+    check(c.until(c.shows) and not c.writer_is_free(), '  and has the knob as soon as that ends')
+    c.back()
+    check(all_back(c, p), '  and closes as always')
+
+
 def test_hide(c, check):
     def hides(what, way, back_again):
         way()
-        ok = c.until(lambda: c.mode() == 3 and not c.on(5) and not c.has('screen.own')) and c.order() == ORDER
+        ok = c.until(lambda: c.mode() == 3 and not c.on(5) and not c.has('screen.own')) and c.order() == ORDER and c.writer_is_free()
         check(ok, 'makes way for ' + what)
         back_again()
         check(c.until(c.shows), '  and comes back')
@@ -472,28 +343,4 @@ def test_graphs(c, check):
     check(all_back(c, p), 'closes as always')
 
 
-def run(short, name, test, shell):
-    c = Cic(short, shell)
-    lines = []
-
-    def check(ok, what):
-        lines.append(('ok  ' if ok else 'FAIL') + ' %s: %s' % (name, what))
-        if not ok: lines.extend(['       %s, its log ends with:' % c.root] + ['         ' + line for line in c.log().split('\n')[-12:]])
-    try:
-        test(c, check)
-    except Exception as e:
-        check(False, 'stopped with %r' % e)
-    results.append((shell, name, lines))
-
-
-shells = [s for s in ('ksh', 'dash') if shutil.which(s)]
-tests = [(n[5:], t) for n, t in list(globals().items()) if n.startswith('test_') and (not ONLY or n[5:] == ONLY)]
-threads = [threading.Thread(target=run, args=(chr(97 + i) + s[0], n, t, s)) for i, (n, t) in enumerate(tests) for s in shells]
-for t in threads: t.start()
-for t in threads: t.join()
-failed = 0
-for shell, name, lines in sorted(results):
-    for line in lines:
-        failed += line.startswith('FAIL')
-        print('%s (%s)' % (line, shell) if line[0] != ' ' else line)
-sys.exit(1 if failed else 0)
+run_all(Monitor, [(n[5:], t) for n, t in list(globals().items()) if n.startswith('test_')])

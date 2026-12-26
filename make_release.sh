@@ -11,10 +11,11 @@ for a in apps/*/; do
  ./build/build.sh "$a"
  mkdir -p "$D/APPS/$a"
  cp "out/$a/$a" apps/$a/*.sh "$D/APPS/$a/"
+ # a second program, which draws
+ [ -d "apps/$a/screen" ] || continue
+ ./build/build.sh "$a/screen"
+ cp "out/$a/screen/screen" shared/font/OFL.txt "$D/APPS/$a/"
 done
-# the monitor has a second program, which draws
-./build/build.sh screen
-cp out/screen/screen apps/monitor/screen/font/OFL.txt "$D/APPS/monitor/"
 # the menu runs whenever the stick is in; the tools only run once installed from it
 for a in apps/*/; do : > "$D/APPS/$(basename "$a")/off"; done
 ./build/build.sh vercheck

@@ -10,14 +10,18 @@ static char knob_file[64];
 
 static int fails, syncs, reboots, synced_first, reboot_fails, searches;
 
-int m_usleep(unsigned us) { return 0; }
+static int ready_in = -1; /* sleeps until the iDrive is ready */
+static void get_ready(void);
+int m_usleep(unsigned us) { if (ready_in > 0 && --ready_in == 0) get_ready(); return 0; }
 void m_sync(void) { ++syncs; }
 int m_reboot(void) { synced_first = syncs == 2; ++reboots; return reboot_fails ? -1 : 0; }
 
 extern int open(const char *, int, ...);
 int open64(const char *p, int f, ...) { return open(p, f & 0x300 ? 0x601 : f, 0644); }
 extern long long lseek(int, long long, int);
-extern int mkstemp(char *);
+extern char *mkdtemp(char *);
+extern int rmdir(const char *);
+extern unsigned long strlen(const char *);
 extern int getpid(void);
 long long lseek64(int fd, long long at, int from) { return lseek(fd, at, from); }
 
@@ -31,7 +35,8 @@ int devctl(int fd, int c, void *d, unsigned n, int *r) /* one area of HmiMain's 
     *r = 1;
     return 0;
 }
-static void put(unsigned at, unsigned value) { poke(at, &value, 4); }
+static int memory_fd = -1;
+static void put(unsigned at, unsigned value) { lseek(memory_fd, at, 0); write(memory_fd, &value, 4); }
 int gf_dev_attach(void **d, const char *n, void *i) { return -1; }
 void gf_dev_detach(void *d) {}
 int gf_display_attach(void **d, void *v, unsigned n, void *i) { return -1; }
@@ -70,19 +75,37 @@ static void check(int ok, const char *what)
 #define REAL_CONTROLLER 0x14000u
 #define REAL_TURNS 0x18000u
 #define REAL_COPY 0x19000u
+#define NEW_TURNS 0x1a000u
+
+static char memory[40];
+
+static void forget_memory(void)
+{
+    if (memory_fd < 0) return;
+    close(memory_fd);
+    unlink(memory);
+    memory[strlen(memory) - 3] = 0;
+    rmdir(memory);
+}
 
 static void fill_memory(int with_pair) /* a stray copy of the three first words, then the real ones */
 {
-    char name[] = "/tmp/menu-test.XXXXXX";
-    as = mkstemp(name);
-    unlink(name);
+    forget_memory();
+    sprintf(knob.hmi, "/tmp/mtXXXXXX");
+    mkdtemp(knob.hmi);
+    sprintf(memory, "%s/as", knob.hmi);
+    as = open(memory, 0x202, 0600); /* create */
+    memory_fd = open(memory, 2);
     put(MEMORY + MEMORY_SIZE - 4, 0);
     put(STRAY, CONTROLLER); put(STRAY + 4, TURNS); put(STRAY + 8, PRESSES);
     put(REAL_CONTROLLER, CONTROLLER); put(REAL_CONTROLLER + C_MODE, 3); put(REAL_CONTROLLER + C_COPY, REAL_COPY);
+    put(REAL_CONTROLLER + C_SENDER, REAL_TURNS - S_TURNS);
     put(REAL_TURNS, TURNS);
     if (with_pair) put(REAL_TURNS + PAIR, PRESSES);
     knob.ctl = knob.turns = 0;
 }
+
+static void get_ready(void) { put(REAL_CONTROLLER, CONTROLLER); put(REAL_CONTROLLER + C_MODE, 3); }
 
 static void press_knob(void)
 {
@@ -105,7 +128,7 @@ int main(void)
     H = lay->h;
     sprintf(knob_file, "/tmp/menu-test-knob.%d", getpid());
     fill_memory(1);
-    find_knob();
+    find_knob(1);
     check(knob.ctl == REAL_CONTROLLER && knob.turns == REAL_TURNS, "finds the real knob next to a stray copy");
     {
         int turned, pressed, back;
@@ -113,28 +136,58 @@ int main(void)
         press_knob();
         check(read_knob(&turned, &pressed, &back) == 0 && pressed && !back, "a press is seen");
         knob.ctl = knob.turns = searches = 0;
-        find_knob();
+        find_knob(1);
         check(knob.ctl == REAL_CONTROLLER && !searches, "the next time it knows where the knob is, also while it is held");
         check(take_knob() != 0, "a knob that is held is not taken again");
         give_knob_back();
         check(word(REAL_CONTROLLER + C_MODE, &turned) == 3, "it gets its old power mode back");
     }
-    put(REAL_TURNS, 0);
-    held = 1;
-    give_knob_back();
-    check(word(REAL_CONTROLLER + C_MODE, &fails) == 3, "nothing is written when it is not the knob any more");
+    {
+        int turned, pressed, back;
+        take_knob();
+        put(REAL_TURNS, 0);
+        check(read_knob(&turned, &pressed, &back) == 0 && !turned && !pressed, "the iDrive connects to its knob again: nothing happens meanwhile");
+        put(NEW_TURNS, TURNS); put(NEW_TURNS + PAIR, PRESSES); put(NEW_TURNS + T_POS, 500 << 16);
+        put(REAL_CONTROLLER + C_SENDER, NEW_TURNS - S_TURNS);
+        check(read_knob(&turned, &pressed, &back) == 0 && !turned && knob.turns == NEW_TURNS, "  then it is somewhere else, and that is no turn");
+        put(NEW_TURNS + T_POS, 502 << 16);
+        check(read_knob(&turned, &pressed, &back) == 0 && turned == 2, "  and turns are seen there");
+        put(REAL_CONTROLLER, 0);
+        give_knob_back();
+        check(word(REAL_CONTROLLER + C_MODE, &turned) == HELD_MODE, "nothing is written when it is not the knob any more");
+    }
     close(as);
     fill_memory(0);
-    find_knob();
+    find_knob(1);
     check(!knob.ctl && searches, "without a real pair it does not take the knob");
     close(as);
     unlink(knob_file);
+    fill_memory(1);
+    put(REAL_CONTROLLER, 0); put(REAL_CONTROLLER + C_MODE, 2);
+    ready_in = 200;
+    check(wait_for_knob() == 0 && held && same_text(doing, "WAITING FOR THE IDRIVE"), "the iDrive is still starting: waits for it and says so");
+    give_knob_back();
+    put(REAL_CONTROLLER + C_MODE, HELD_MODE);
+    knob.ctl = 0;
+    unlink(knob_file);
+    ready_in = 30;
+    check(wait_for_knob() == 0, "the fault codes still have the knob: waits until they give it back");
+    give_knob_back();
+    put(REAL_CONTROLLER + C_MODE, 2);
+    check(wait_for_knob() != 0 && !held, "it is never ready: gives up after a while");
+    close(as);
+    unlink(knob_file);
+    forget_memory();
     as = -1;
 
     f.napps = 1;
     sprintf(f.app[0], "volume");
     build_rows();
     check(same_text(row_text[0], "VOLUME BAR"), "the volume tool is called volume bar");
+    f.napps = 2;
+    sprintf(f.app[1], "codes");
+    build_rows();
+    check(same_text(row_text[1], "FAULT CODES") && row_kind[1] == ROW_APP && nrows == 4, "the code reader has its own box");
     show_result(ROW_INSTALL, 0);
     check(nrows == 2 && row_kind[focus] == ROW_RESTART && row_kind[1] == ROW_BACK, "a finished install offers restart and back");
     move_focus(1);

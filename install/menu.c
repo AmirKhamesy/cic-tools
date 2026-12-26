@@ -332,7 +332,7 @@ static void build_rows(void)
     for (i = 0; i < f.napps; ++i) {
         char name[24];
         upper(name, f.app[i]);
-        sprintf(row_text[nrows], "%s", same_text(name, "VOLUME") ? "VOLUME BAR" : name);
+        sprintf(row_text[nrows], "%s", same_text(name, "VOLUME") ? "VOLUME BAR" : same_text(name, "CODES") ? "FAULT CODES" : name);
         row_kind[nrows] = ROW_APP; row_app[nrows] = i; row_on[nrows] = 1; ++nrows;
     }
     if (!f.installed[0]) sprintf(row_text[nrows], "INSTALL %s", f.stick);
@@ -580,7 +580,8 @@ static void fail(const char *why) /* says what went wrong, then closes by itself
 
 #define TICK_MS 30
 #define IDLE_S 120 /* nothing turned or pressed for this long: the menu closes */
-#define KNOB_WAIT_S 8
+#define KNOB_WAIT_S 45 /* the iDrive can still be starting */
+#define SEARCH_S 15 /* so often in all of its memory, otherwise only where it should be */
 
 static void move_focus(int by)
 {
@@ -628,12 +629,16 @@ static int pick(void)
     return 0;
 }
 
-/* the whole screen monitor makes way when it sees the menu, that can take a moment */
+/* a busy iDrive takes a while, and so do the monitor and the fault codes to make way */
 static int wait_for_knob(void)
 {
     int i;
     for (i = 0; i < KNOB_WAIT_S * 10 && !stopping; ++i) {
-        if (take_knob() == 0) return 0;
+        if (i == 20) step("WAITING FOR THE IDRIVE", 20);
+        if (i > 20) show_progress(20 + 80 * i / (KNOB_WAIT_S * 10));
+        if (!knob_is_there()) knob.ctl = 0;
+        if (!knob.ctl && i % 10 == 0) find_knob(i % (SEARCH_S * 10) == 0);
+        if (knob.ctl && take_knob() == 0) return 0;
         usleep(100000);
     }
     return -1;
@@ -713,12 +718,7 @@ int main(int argc, char **argv)
 
     step("CONNECTING", 10);
     for (i = 3; i < argc && as < 0 && !stopping; ++i) if (open_hmi(argv[i])) LOG("HmiMain is %s\n", argv[i]);
-    if (as < 0) { fail("COULD NOT CONNECT TO THE IDRIVE"); goto close; }
-    step("CONNECTING", 60);
-    find_knob();
-    if (!knob.ctl) { fail("COULD NOT CONNECT TO THE IDRIVE"); goto close; }
-    step("READY", 100);
-    if (wait_for_knob() != 0) { fail("THE IDRIVE IS BUSY, TRY AGAIN"); goto close; }
+    if (as < 0 || wait_for_knob() != 0) { fail("THE IDRIVE IS STILL BUSY, TRY AGAIN IN A MOMENT"); goto close; }
     run_menu();
 
 close:

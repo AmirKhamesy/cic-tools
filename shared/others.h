@@ -4,12 +4,14 @@ extern int kill(int, int);
 #ifndef MENU_PID
 #define MENU_PID "/tmp/cictools-menu.pid" /* there while the USB menu is up */
 #endif
+#ifndef PAGE_FILE
+#define PAGE_FILE "/tmp/cictools-screen.page"
+#endif
 #define BAR_LAYER 7 /* the volume bar's, it may stay in front of ours */
 
 enum { CAMERA = 1, OTHER_PAGE = 2, PARKING = 4, USB_MENU = 8 };
 static int in_the_way;
-static char home_page; /* the page of the iDrive we belong to, M or L */
-static char asked; /* the same, when the monitor was opened once more */
+static char home_page; /* the page of the iDrive we belong to, the letter the plugin gives it */
 
 /* BMW's main program knows where the sound comes from. Only read, and only where it was on every start so far */
 #define ROOT_CODE 0x466444u
@@ -64,7 +66,7 @@ static void look_at_page(void)
 {
     static char last[33];
     char now[33];
-    read_file(path(files, ".page"), now, sizeof now);
+    read_file(PAGE_FILE, now, sizeof now);
     if (!now[0]) return;
     if (!same(now, last)) { add(last, now); NOTE("page %s", now); }
     set_in_the_way(OTHER_PAGE, now[0] != home_page, "another page");
@@ -75,23 +77,4 @@ static void look_at_menu(void)
     char pid[12];
     int n;
     set_in_the_way(USB_MENU, read_file(MENU_PID, pid, sizeof pid) > 0 && whole(pid, &n) && n > 1 && kill(n, 0) == 0, "USB menu");
-}
-
-static void look_at_request(void)
-{
-    char word[12];
-    if (!read_file(path(files, ".open"), word, sizeof word)) return;
-    unlink(path(files, ".open"));
-    NOTE("opened once more with %s", word);
-    asked = starts(word, "graphs") ? 'L' : 'M';
-    home_page = asked;
-}
-
-static void look_for_others(void)
-{
-    look_at_request();
-    look_at_camera();
-    look_at_sound();
-    look_at_page();
-    look_at_menu();
 }

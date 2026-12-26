@@ -11,6 +11,8 @@
       <raAction id="241" />
       <raAction id="272" />
       <hmiAction id="242" target="250" />
+      <raAction id="330" />
+      <hmiAction id="331" target="300" />
       <combinedAction id="243">
         <actions>
           <raAction id="244" />
@@ -52,12 +54,15 @@
       <raBoolModel id="274" value="FALSE" />
       <raListModel id="248" />
       <raListModel id="249" />
+      <raDataModel id="340" />
+      <raDataModel id="341" />
     </models>
     <hmiStates>
       <hmiState id="10" text="CIC Tools">
         <components>
           <button id="11" action="104" text="Volume bar" model="114" />
           <button id="16" action="109" text="Monitor" model="135" />
+          <button id="17" action="331" text="Fault codes" model="340" />
           <button id="14" action="103" text="Open USB menu" model="116" />
           <label id="12" text="" model="113" />
         </components>
@@ -103,6 +108,11 @@
       <hmiState id="260" text="Log">
         <components>
           <list id="261" model="249" />
+        </components>
+      </hmiState>
+      <hmiState id="300" text="Fault codes">
+        <components>
+          <button id="301" action="330" text="Open fault codes" model="341" />
         </components>
       </hmiState>
     </hmiStates>

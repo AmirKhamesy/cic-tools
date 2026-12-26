@@ -10,8 +10,8 @@ build() {
 }
 mkdir "$W/pictures"
 build -o "$W/look" look_test.c &
-build -include mock.h -c -o "$W/main.o" ../main.c &
-clang -g -O1 -Wall -c -o "$W/mock.o" mock.c &
+build -include ../../../../shared/test/mock.h -c -o "$W/main.o" ../main.c &
+clang -g -O1 -Wall -c -o "$W/mock.o" ../../../../shared/test/mock.c &
 wait
 clang -fsanitize=address,undefined -o "$W/screen" "$W/main.o" "$W/mock.o" || exit 1
 for part in gauges settings graphs; do
@@ -20,5 +20,5 @@ done
 (python3 program_test.py "$W/screen" "$W" > "$W/program.out" 2>&1 || echo "FAIL program") > "$W/program.end" &
 wait
 cat "$W"/*.out "$W"/*.end
-[ -n "${PICTURES:-}" ] && python3 pictures.py "$W/pictures" "$PICTURES"
+[ -n "${PICTURES:-}" ] && python3 ../../../../shared/test/pictures.py "$W/pictures" "$PICTURES"
 ! grep -q "^FAIL" "$W"/*.out "$W"/*.end

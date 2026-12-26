@@ -5,7 +5,8 @@
 #define OPEN BASE "/open.sh"
 /* opens the monitor on the whole screen, or its graphs */
 #define SCREEN BASE "/apps/monitor/screen.sh"
-/* we write which page is in front, M the Monitor page, L its logs or -, then the last page events. The monitor hides without its page */
+/* we write which page is in front, M the Monitor page, L its logs, C the Fault codes or -, then the last page events. */
+/* The monitor and the fault codes hide without their page */
 #define PAGE_FILE "/tmp/cictools-screen.page"
 #define PAGE_BYTES 32
 #define NO_PAGE '-'
@@ -22,8 +23,10 @@
 /* sync.sh writes how it goes, with a full stop in front when it is done */
 #define COPY_LOGS BASE "/apps/monitor/sync.sh"
 #define COPY_FILE "/tmp/cictools-sync.txt"
+#define CODES_SCREEN BASE "/apps/codes/screen.sh"
 #define STICK_MENU "/fs/usb0/APPS/install/run.sh"
 #define VERSION_FILE BASE "/version"
+#define VOLUME_APP BASE "/apps/volume/run.sh"
 #define VOLUME_OFF BASE "/apps/volume/off"
 #define VOLUME_MODERN BASE "/apps/volume/modern"
 #define TRIES BASE "/state/menu" /* starts left to try the page */
@@ -48,14 +51,15 @@
 #define COPY_QUIET (90 * 1000 / CHECK_MS)
 
 /* the numbers in CicTools.xml */
-enum { TOOLS_PAGE = 10, VOLUME_PAGE = 20, LOOK_PAGE = 30, MONITOR_PAGE = 50, LOGS_PAGE = 250, LOG_PAGE = 260 };
+enum { TOOLS_PAGE = 10, VOLUME_PAGE = 20, LOOK_PAGE = 30, MONITOR_PAGE = 50, LOGS_PAGE = 250, LOG_PAGE = 260, CODES_PAGE = 300 };
 enum { SWITCH_VOLUME = 101, OPEN_MENU = 103, PICK_CLASSIC = 122, PICK_MODERN = 125 };
-enum { PRESS_MONITOR = 118, PRESS_COPY = 241, PICK_LOG = 244, PRESS_GRAPHS = 272 };
+enum { PRESS_MONITOR = 118, PRESS_COPY = 241, PICK_LOG = 244, PRESS_GRAPHS = 272, PRESS_CODES = 330 };
 enum { VOLUME_ON = 111, VOLUME_TEXT = 112, VERSION_TEXT = 113, VOLUME_LINK = 114, LOOK_LINK = 115, OPEN_TEXT = 116 };
 enum { CLASSIC_ON = 131, CLASSIC_TEXT = 132, MODERN_ON = 133, MODERN_TEXT = 134 };
 enum { MONITOR_LINK = 135, MONITOR_TEXT = 138 };
 enum { CAR_CLOCK = 240, LOGS_LINK = 246, COPY_TEXT = 247, LOGS_LIST = 248, LOG_LIST = 249 };
 enum { STICK_TEXT = 270, GRAPHS_TEXT = 271, COPY_ON = 273, GRAPHS_ON = 274 };
+enum { CODES_LINK = 340, CODES_TEXT = 341 };
 #define ON_FOCUS 1
 #define ON_VISIBLE 11
 #define FOCUS_KEY 4 /* where the event says yes or no */
@@ -703,6 +707,38 @@ static int on_clock(void *app, const void *parcel)
     return 1;
 }
 
+static int on_open_codes(void *app, const void *parcel)
+{
+    static char *argv[] = { "ksh", CODES_SCREEN, 0 };
+
+    if (parcel)
+        note_event('O', 'C');
+    run_script(argv);
+    return 1;
+}
+
+static int on_codes_page(void *app, const void *parcel)
+{
+    leave_logs();
+    note_event('F', monitor.front);
+    bmw.set_text(app, CODES_TEXT, access(CODES_SCREEN, READABLE) == 0 ? "Open fault codes" : "Not installed. Pick it in the USB menu");
+    return 1;
+}
+
+/* the same event with its details, also when the page is left */
+static int on_codes_detail(void *key, const void *map)
+{
+    struct cell **value = bmw.cell_at((void *)map, key);
+    int yes = !*value || (*value)->yes;
+
+    note_event(yes ? 'C' : 'c', yes ? 'C' : NO_PAGE);
+    if (yes && monitor.from_tools) {
+        monitor.from_tools = 0;
+        on_open_codes(page_app, 0);
+    }
+    return 1;
+}
+
 static int on_page(void *app, const void *parcel)
 {
     static int clock_on;
@@ -713,7 +749,8 @@ static int on_page(void *app, const void *parcel)
         bmw.want_data(app, CAR_CLOCK, 1);
     }
     bmw.set_text(app, MONITOR_LINK, "Monitor");
-    bmw.set_text(app, VOLUME_LINK, "Volume bar");
+    bmw.set_text(app, CODES_LINK, access(CODES_SCREEN, READABLE) == 0 ? "Fault codes" : "Fault codes (not installed)");
+    bmw.set_text(app, VOLUME_LINK, access(VOLUME_APP, READABLE) == 0 ? "Volume bar" : "Volume bar (not installed)");
     bmw.set_text(app, VOLUME_TEXT, "Show volume bar");
     bmw.set_bool(app, VOLUME_ON, volume_on);
     show_look();
@@ -774,6 +811,7 @@ static void add_page_handlers(void *app)
     } pages[] = {
         { TOOLS_PAGE, on_page }, { VOLUME_PAGE, on_page }, { LOOK_PAGE, on_page },
         { MONITOR_PAGE, on_monitor_page }, { LOGS_PAGE, on_logs_page }, { LOG_PAGE, on_log_page },
+        { CODES_PAGE, on_codes_page },
     };
     static unsigned int focus_key = FOCUS_KEY, visible_key = VISIBLE_KEY;
     struct delegate to = { app };
@@ -791,9 +829,13 @@ static void add_page_handlers(void *app)
     bmw.on_event_map(app, MONITOR_PAGE, ON_FOCUS, &to);
     to.call = on_logs_detail;
     bmw.on_event_map(app, LOGS_PAGE, ON_FOCUS, &to);
+    to.call = on_codes_detail;
+    bmw.on_event_map(app, CODES_PAGE, ON_FOCUS, &to);
     to.object = &visible_key;
     to.call = on_monitor_detail;
     bmw.on_event_map(app, MONITOR_PAGE, ON_VISIBLE, &to);
+    to.call = on_codes_detail;
+    bmw.on_event_map(app, CODES_PAGE, ON_VISIBLE, &to);
 }
 
 static void add_press_handlers(void *app)
@@ -804,6 +846,7 @@ static void add_press_handlers(void *app)
     } presses[] = {
         { SWITCH_VOLUME, on_switch_volume }, { OPEN_MENU, on_open_menu }, { PRESS_MONITOR, on_open_monitor },
         { PRESS_COPY, on_copy_logs }, { PRESS_GRAPHS, on_open_graphs }, { PICK_LOG, on_pick_log },
+        { PRESS_CODES, on_open_codes },
     };
     struct delegate to = { app };
     unsigned int i;

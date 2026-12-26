@@ -49,11 +49,11 @@ hmi_up() {
  pidin -f n 2>/dev/null | grep HmiMain > /dev/null
 }
 
-# the monitor starts long after the boot, a crash of its own is no reason to hold the other apps off
+# the monitor and the fault codes start long after the boot, a crash of theirs is no reason to hold the other apps off
 cores() {
  for f in "$CORES"/*; do
   [ -f "$f" ] || continue
-  case "${f##*/}" in screen.* | monitor.*) ;; *) echo "${f##*/}" ;; esac
+  case "${f##*/}" in screen.* | monitor.* | codes.*) ;; *) echo "${f##*/}" ;; esac
  done
 }
 

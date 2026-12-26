@@ -47,7 +47,7 @@ The tools and the logs go on the CIC's hard disk. A small plugin of our own (thr
 folder next to the iDrive's plugins and starts them. None of BMW's own files and no other plugin is changed. Uninstall removes all
 of it.
 
-The letters of the monitor are Barlow Semi Condensed, under the [SIL Open Font License](apps/monitor/screen/font/OFL.txt).
+The letters of the monitor are Barlow Semi Condensed, under the [SIL Open Font License](shared/font/OFL.txt).
 
 ## Build
 

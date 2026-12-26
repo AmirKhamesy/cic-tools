@@ -39,7 +39,7 @@ facts() {
    case "$n" in install | uninstall) continue ;; esac
    [ -f "$d/run.sh" ] || continue
    i=0
-   [ -d "$BASE/apps/$n" ] && i=1
+   [ -f "$BASE/apps/$n/run.sh" ] && i=1
    echo "app $n $i"
   done
   echo "usb $USB"
@@ -75,12 +75,15 @@ save_logs() {
  log "monitor logs: ${said#.}"
 }
 
-# the last boot log and what the volume bar and the monitor say, to read on a computer
+# the last boot log and what the volume bar, the monitor and the code reader say, to read on a computer
 [ -f "$BASE/boot.txt" ] && cp "$BASE/boot.txt" "$APP/boot.txt"
 [ -f "$R/tmp/volume.log" ] && cp "$R/tmp/volume.log" "$APP/volume-log.txt"
 for f in txt want list log; do
  [ -f "$R/tmp/cictools-monitor.$f" ] && cp "$R/tmp/cictools-monitor.$f" "$APP/monitor-$f.txt"
 done
+[ -f "$R/tmp/cictools-codes.txt" ] && cp "$R/tmp/cictools-codes.txt" "$APP/codes.txt"
+[ -f "$R/tmp/cictools-codes.log" ] && cp "$R/tmp/cictools-codes.log" "$APP/codes-log.txt"
+[ -f "$BASE/apps/codes/ended.txt" ] && cp "$BASE/apps/codes/ended.txt" "$APP/codes-ended.txt"
 [ -f "$R/tmp/cictools-screen.log" ] && cp "$R/tmp/cictools-screen.log" "$APP/screen-log.txt"
 for n in 1 2 3; do
  [ -f "$BASE/apps/monitor/ended-$n.txt" ] && cp "$BASE/apps/monitor/ended-$n.txt" "$APP/monitor-ended-$n.txt"

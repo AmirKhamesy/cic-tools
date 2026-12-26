@@ -8,6 +8,13 @@ export PATH LD_LIBRARY_PATH
 cd /
 D=${0%/*}/logs
 T=${CICTOOLS_ROOT:-}/tmp/cictools-monitor
+C=${CICTOOLS_ROOT:-}/tmp/cictools-codes
+# one reader at a time. Codes that are being cleared come first, unless the page is left meanwhile
+while [ -f "$C.pid" ] && [ "$(cat "$C.mode" 2> /dev/null)" = c ] && kill -0 "$(cat "$C.pid")" 2> /dev/null; do
+ case "$(cat "$T.want" 2> /dev/null)" in "$1"*) ;; *) exit 0 ;; esac
+ sleep 1
+done
+[ -f "$C.pid" ] && kill "$(cat "$C.pid")" 2> /dev/null
 MAX_LOGS=20
 MAX_LOG=8000000 # bytes, the most one log can have (record.h)
 MAX_ALL=80000000 # for all of them
